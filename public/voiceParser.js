@@ -9,16 +9,30 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   const SEAT_DEFAULTS = ['东', '南', '西', '北'];
   const SEAT_ALIASES = [
-    ['东家', '东风', '东位', '一号', '1号', '第1家', '第一家', '东'],
-    ['南家', '南风', '南位', '二号', '2号', '第2家', '第二家', '南'],
-    ['西家', '西风', '西位', '三号', '3号', '第3家', '第三家', '西'],
-    ['北家', '北风', '北位', '四号', '4号', '第4家', '第四家', '北']
+    ['东家', '冬家', '懂家', '董家', '动家', '东风', '东位', '一号', '1号', '第1家', '第一家', '东'],
+    ['南家', '男家', '难家', '兰家', '蓝家', '南风', '南位', '二号', '2号', '第2家', '第二家', '南'],
+    ['西家', '吸家', '息家', '希家', '溪家', '稀家', '洗家', '喜家', '西风', '西位', '三号', '3号', '第3家', '第三家', '西'],
+    ['北家', '被家', '背家', '杯家', '贝家', '备家', '北风', '北位', '四号', '4号', '第4家', '第四家', '北']
   ];
+
+  const PLAYER_TOKENS = ['__PA__', '__PB__', '__PC__', '__PD__'];
+  const PLAYER_TOKEN_RE = /__P([A-D])__/g;
+
+  // Negative & positive verb sets (including common Mandarin Web Speech ASR homophones)
+  // Safe because player names are tokenized into __PA__..__PD__ BEFORE sign detection.
+  const NEG_WORDS_RE = /(减|剪|捡|检|简|碱|扣|抠|输|书|数|叔|舒|殊|疏|负|付|赔|出|少|掉|丢|欠|退)/;
+  const POS_WORDS_RE = /(加|嘉|佳|赢|盈|营|迎|银|英|应|影|硬|收|正|得|进|多|赚|拿|胡|和)/;
+  const NEG_CHARS = ['-', '减', '剪', '捡', '检', '简', '扣', '抠', '输', '书', '数', '叔', '舒', '殊', '疏', '负', '付', '赔', '出', '少', '掉', '丢', '欠'];
+  const POS_CHARS = ['+', '加', '嘉', '佳', '赢', '盈', '营', '迎', '银', '英', '应', '影', '硬', '收', '正', '得', '进', '多', '赚', '拿', '胡'];
 
   const CN_DIGITS = {
     '零': 0, '〇': 0, '一': 1, '幺': 1, '二': 2, '两': 2, '俩': 2, '兩': 2,
     '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9
   };
+
+  function tokenLetterToIdx(letter) {
+    return letter.charCodeAt(0) - 65;
+  }
 
   function chineseNumToInt(raw) {
     const s = String(raw || '').trim();
@@ -51,7 +65,6 @@
     }
 
     if (!seenUnit && s.length > 1) {
-      // Spoken digit sequence like "一五" -> 15
       let digits = '';
       for (const ch of s) {
         if (!(ch in CN_DIGITS)) return null;
@@ -86,11 +99,9 @@
     allNames.forEach(({ idx, name, seat }) => {
       if (name) {
         addAlias(idx, name, 100);
-        // Strip trailing "家" for convenience if custom name ends with 家
         if (name.length >= 2 && name.endsWith('家')) {
           addAlias(idx, name.slice(0, -1), 90);
         }
-        // Also support "<name>家"
         if (!name.endsWith('家') && name.length <= 6) {
           addAlias(idx, `${name}家`, 95);
         }
@@ -101,14 +112,12 @@
       }
     });
 
-    // Add default compass & seat number aliases
     for (let idx = 0; idx < 4; idx++) {
       for (const alias of SEAT_ALIASES[idx]) {
         addAlias(idx, alias, alias.length > 1 ? 60 : 40);
       }
     }
 
-    // Remove ambiguous aliases that map to multiple seats
     const aliasCount = new Map();
     for (const item of list) {
       const key = item.alias.toLowerCase();
@@ -121,18 +130,12 @@
       .sort((a, b) => (b.len - a.len) || (b.priority - a.priority));
   }
 
-  const PLAYER_TOKENS = ['__PA__', '__PB__', '__PC__', '__PD__'];
-  const TOKEN_TO_IDX = { '__PA__': 0, '__PB__': 1, '__PC__': 2, '__PD__': 3 };
-  const PLAYER_TOKEN_RE = /__P([A-D])__/g;
-
-  function tokenLetterToIdx(letter) {
-    return letter.charCodeAt(0) - 65;
-  }
-
   function replacePlayersWithTokens(text, players) {
-    const aliases = buildPlayerAliases(players);
-    let out = text;
+    // Fix ASR quirk where "东家/南家/西家/北家" before a verb is heard as "东加/南加/西加/北加"
+    // e.g. "东加输3张" -> "东家输3张", while keeping "东加3张" intact!
+    let out = text.replace(/([东南西北男被吸冬])加(?=\s*(?:输|书|数|叔|舒|赢|盈|营|迎|银|英|减|剪|捡|扣|自摸|点炮|放炮|暗杠|明杠|胡|炸胡|给|付|赔|记))/g, '$1家');
 
+    const aliases = buildPlayerAliases(players);
     for (const { idx, alias } of aliases) {
       const pattern = new RegExp(escapeRegExp(alias), 'gi');
       out = out.replace(pattern, (match, offset, fullStr) => {
@@ -146,7 +149,6 @@
   }
 
   function normalizeNumbersInText(text) {
-    // Convert Chinese numerals to Arabic numerals (safe because player names are already tokenized)
     const cnNumRe = /[零〇一幺二两俩兩三四五六七八九十百千]+/g;
     return text.replace(cnNumRe, (match) => {
       const val = chineseNumToInt(match);
@@ -172,6 +174,15 @@
       value: parseInt(m[2], 10),
       index: m.index
     };
+  }
+
+  function lastIndexOfAny(str, chars) {
+    let best = -1;
+    for (const ch of chars) {
+      const pos = str.lastIndexOf(ch);
+      if (pos > best) best = pos;
+    }
+    return best;
   }
 
   function formatPlayerNames(players) {
@@ -213,7 +224,7 @@
 
     if (mentionedPlayers.length === 0) {
       return {
-        error: '没有识别到具体玩家，请带上方位（东/南/西/北）或玩家昵称，例如「东家加3张，南家减3张」'
+        error: '没有识别到具体玩家，请带上方位（东/南/西/北）或玩家昵称，例如「东家赢3张，南家输3张」'
       };
     }
 
@@ -261,25 +272,31 @@
         idx: tokenLetterToIdx(x[1]),
         pos: x.index
       }));
+      // A true 2-player transfer (e.g. "南家点炮东家4张", "东家胡南家6张", "西家给北家3张")
+      // has NO digit between p1 and p2 — otherwise it is two separate per-player clauses without a comma
+      // like "东家赢5张南家输2张"!
       if (pMatches.length === 2) {
         const p1 = pMatches[0].idx;
         const p2 = pMatches[1].idx;
         const between = clause.slice(pMatches[0].pos + 6, pMatches[1].pos);
         const afterP2 = clause.slice(pMatches[1].pos + 6);
-        const numInfo = extractFirstNumber(afterP2) || extractFirstNumber(between);
+        const hasDigitBetween = /\d/.test(between);
+        const numInfo = extractFirstNumber(afterP2);
 
-        if (p1 !== p2 && numInfo && numInfo.value > 0) {
+        if (p1 !== p2 && !hasDigitBetween && numInfo && numInfo.value > 0) {
           if (/(点炮|放炮|给|付|赔|点杠|输给|送给|包给)/.test(between)) {
             transferResults.push({ winner: p2, loser: p1, amount: numInfo.value, verb: between.trim() || '给' });
             continue;
           }
-          if (/(接炮|胡|赢|收|吃|明杠|杠)/.test(between)) {
+          if (/(接炮|胡|赢|盈|营|收|吃|明杠|杠)/.test(between) && !NEG_WORDS_RE.test(afterP2)) {
             transferResults.push({ winner: p1, loser: p2, amount: numInfo.value, verb: between.trim() || '胡' });
             continue;
           }
         }
       }
-      // Split space-separated single-player clauses (unless joined by 和/跟/与 e.g. "南家和西家各减2张")
+
+      // Split space-separated / punctuation-free multi-player clauses
+      // (preserve "南家和西家各减2张" when two players share one verb via 和/跟/与)
       const subClauses = /__P[A-D]__\s*(?:和|跟|与|以及|还有)\s*__P[A-D]__/.test(clause)
         ? [clause]
         : clause
@@ -312,13 +329,13 @@
       };
     }
 
-    // 4. Clause-by-clause per-player parsing (supports "其余三家各减X", unsigned "东家胡了，南2西3北1", and explicit +/-)
+    // 4. Clause-by-clause per-player parsing
     let standaloneWinner = null;
     let standaloneLoser = null;
     let unsignedCount = 0;
     let signedCount = 0;
-    let othersDirective = null; // { sign, value }
-    let allDirective = null; // { sign, value }
+    let othersDirective = null;
+    let allDirective = null;
 
     for (const tr of transferResults) {
       deltas[tr.winner] += tr.amount;
@@ -338,8 +355,8 @@
         const body = clause.replace(/(?:其余|另外|其他|剩下|剩餘)\s*\d*\s*(?:家|个人|人|位)?\s*(?:各|都|每人|每家)?/, '');
         const numInfo = extractFirstNumber(body);
         if (numInfo && numInfo.value >= 0) {
-          const isNeg = numInfo.signChar === '-' || /(减|剪|捡|检|扣|负|输|赔|付|出|少)/.test(body);
-          const isPos = numInfo.signChar === '+' || /(加|赢|收|正|得|进|多|赚)/.test(body);
+          const isNeg = numInfo.signChar === '-' || NEG_WORDS_RE.test(body);
+          const isPos = numInfo.signChar === '+' || POS_WORDS_RE.test(body);
           othersDirective = { sign: isNeg ? -1 : (isPos ? 1 : -1), value: numInfo.value };
         }
         continue;
@@ -350,7 +367,7 @@
         const body = clause.replace(/(?:四家|全员|所有人|大家|每家|每人)\s*(?:各|都|每人|每家)?/, '');
         const numInfo = extractFirstNumber(body);
         if (numInfo && numInfo.value > 0) {
-          const isNeg = numInfo.signChar === '-' || /(减|剪|捡|检|扣|负|输|赔|付|出|少)/.test(body);
+          const isNeg = numInfo.signChar === '-' || NEG_WORDS_RE.test(body);
           allDirective = { sign: isNeg ? -1 : 1, value: numInfo.value };
         }
         continue;
@@ -358,43 +375,35 @@
 
       if (pMatches.length === 0) continue;
 
-      // Single or multiple players sharing one number in this clause, e.g. "南家和西家各减2张"
       const numInfo = extractFirstNumber(clause);
       if (!numInfo) {
-        // No number: check loser verbs (炸胡/点炮/放炮) BEFORE winner verbs (胡)
         if (pMatches.length === 1) {
-          if (/(点炮|放炮|炸胡|诈胡|诈和|输|赔|付|包)/.test(clause)) {
+          if (/(点炮|放炮|炸胡|诈胡|诈和|输|书|赔|付|包)/.test(clause)) {
             standaloneLoser = pMatches[0];
-          } else if (/(胡|赢|胜|收|吃)/.test(clause)) {
+          } else if (/(胡|赢|盈|营|胜|收|吃)/.test(clause)) {
             standaloneWinner = pMatches[0];
           }
         }
         continue;
       }
 
-      const isExplicitNeg = numInfo.signChar === '-' || /(减|剪|捡|检|扣|负|输|赔|付|出|少)/.test(clause);
-      const isExplicitPos = numInfo.signChar === '+' || /(加|赢|收|正|得|进|多|赚)/.test(clause);
+      // Check sign strictly on the text surrounding the number (avoid matching "和" in "南家和西家")
+      const clauseNoJoint = clause.replace(/__P[A-D]__\s*(?:和|跟|与|以及|还有)\s*__P[A-D]__/g, '__P_MULTI__');
+      const isExplicitNeg = numInfo.signChar === '-' || NEG_WORDS_RE.test(clauseNoJoint);
+      const isExplicitPos = numInfo.signChar === '+' || POS_WORDS_RE.test(clauseNoJoint);
       let sign = 1;
       let explicit = true;
+
       if (isExplicitNeg && !isExplicitPos) {
         sign = -1;
       } else if (isExplicitPos && !isExplicitNeg) {
         sign = 1;
       } else if (isExplicitNeg && isExplicitPos) {
-        // If both appear, prefer the one closest before the number
         const prefix = clause.slice(0, numInfo.index);
-        const lastNeg = Math.max(
-          prefix.lastIndexOf('-'), prefix.lastIndexOf('减'), prefix.lastIndexOf('扣'),
-          prefix.lastIndexOf('输'), prefix.lastIndexOf('赔'), prefix.lastIndexOf('负'),
-          prefix.lastIndexOf('付'), prefix.lastIndexOf('剪'), prefix.lastIndexOf('捡')
-        );
-        const lastPos = Math.max(
-          prefix.lastIndexOf('+'), prefix.lastIndexOf('加'), prefix.lastIndexOf('赢'),
-          prefix.lastIndexOf('收'), prefix.lastIndexOf('正'), prefix.lastIndexOf('得')
-        );
+        const lastNeg = lastIndexOfAny(prefix, NEG_CHARS);
+        const lastPos = lastIndexOfAny(prefix, POS_CHARS);
         sign = lastNeg > lastPos ? -1 : 1;
       } else {
-        // Unsigned (e.g. "东家记3张" or "南家2张")
         explicit = false;
       }
 
@@ -403,8 +412,6 @@
       }
     }
 
-    // Resolve standaloneWinner / standaloneLoser with unsigned entries
-    // e.g. "东家胡了，南家记2张，西家记3张，北家记1张" -> others are -2, -3, -1; East is +6!
     if (standaloneWinner !== null && perPlayerEntries.length > 0) {
       let sumPaid = 0;
       for (const entry of perPlayerEntries) {
@@ -438,7 +445,6 @@
       }
     }
 
-    // Apply "其余三家各减X"
     if (othersDirective) {
       const baseSet = touched.size > 0
         ? new Set(touched)
@@ -454,7 +460,6 @@
             signedCount++;
           }
         }
-        // If standaloneWinner/Loser had no explicit number yet, balance automatically
         if (baseSet.size === 1) {
           const singleIdx = Array.from(baseSet)[0];
           if (deltas[singleIdx] === 0) {
@@ -465,7 +470,6 @@
       }
     }
 
-    // Apply "每家加/减X"
     if (allDirective) {
       for (let i = 0; i < 4; i++) {
         deltas[i] += allDirective.sign * allDirective.value;
@@ -475,7 +479,7 @@
 
     if (deltas.every((d) => d === 0)) {
       return {
-        error: '没识别出有效的加减张数/分数，试试说「东家加3张，南家减3张」或「东家自摸2张」'
+        error: '没识别出有效的加减张数/分数，试试说「东家赢3张，南家输3张」或「东家自摸2张」'
       };
     }
 
@@ -495,8 +499,42 @@
     };
   }
 
+  // Pick the best parse across multiple Web Speech API alternatives (maxAlternatives > 1)
+  function parseBestAlternative(candidates, players) {
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    let best = null;
+    let bestScore = -Infinity;
+
+    list.forEach((raw, idx) => {
+      const text = String(raw || '').trim();
+      if (!text) return;
+      const res = parseVoiceScoreCommand(text, players);
+      let score = 0;
+      if (res.error) {
+        score = -100 - idx;
+      } else if (res.action === 'undo') {
+        score = 80 - idx;
+      } else {
+        const sum = res.deltas.reduce((a, b) => a + b, 0);
+        const touchedCount = (res.touched || []).length;
+        score = 100
+          + (touchedCount * 20)
+          + (res.ambiguousUnsigned ? -15 : 25)
+          + (sum === 0 ? 15 : 0)
+          - (idx * 2);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = res;
+      }
+    });
+
+    return best || parseVoiceScoreCommand('', players);
+  }
+
   return {
     parseVoiceScoreCommand,
+    parseBestAlternative,
     chineseNumToInt
   };
 }));

@@ -1129,6 +1129,15 @@
   }
 
   // ---------------- Voice Scoreboard (Web Speech API) ----------------
+  let voiceSilenceTimer = null;
+
+  function clearVoiceSilenceTimer() {
+    if (voiceSilenceTimer) {
+      clearTimeout(voiceSilenceTimer);
+      voiceSilenceTimer = null;
+    }
+  }
+
   function setVoiceStatus(message, mode = '') {
     const el = $('voiceScoreStatus');
     if (!el) return;
@@ -1137,18 +1146,30 @@
     if (mode) el.classList.add(mode);
   }
 
+  function refreshVoiceMicButtonLabel() {
+    const label = $('voiceScoreMicLabel');
+    if (!label) return;
+    if (state.voice.listening) {
+      label.textContent = '正在听…说完了点这里';
+    } else if (state.voice.pending) {
+      label.textContent = '继续说下一家';
+    } else {
+      label.textContent = '点击说话记牌';
+    }
+  }
+
   function setVoiceListeningUI(active) {
     state.voice.listening = active;
     const btn = $('voiceScoreMicBtn');
-    const label = $('voiceScoreMicLabel');
     if (btn) btn.classList.toggle('listening', active);
-    if (label) label.textContent = active ? '正在听…点击结束' : '点击说话记牌';
+    refreshVoiceMicButtonLabel();
   }
 
   function clearVoicePreview() {
     state.voice.pending = null;
     const preview = $('voiceScorePreview');
     if (preview) preview.classList.add('hidden');
+    refreshVoiceMicButtonLabel();
   }
 
   function renderVoicePreview() {
@@ -1157,6 +1178,7 @@
     if (!previewEl) return;
     if (!pending) {
       previewEl.classList.add('hidden');
+      refreshVoiceMicButtonLabel();
       return;
     }
 
@@ -1181,23 +1203,22 @@
       const d = pending.deltas[idx] || 0;
       const cls = d > 0 ? 'pos' : (d < 0 ? 'neg' : '');
       return `
-        <button
-          type="button"
-          class="voice-delta-pill ${cls}"
-          data-voice-flip-idx="${idx}"
-          title="点击反转 ${escapeHtml(p.name)} 的正负号"
-        >
+        <div class="voice-delta-pill ${cls}">
           <span class="voice-delta-name">${escapeHtml(p.seat)} · ${escapeHtml(p.name)}</span>
-          <span class="voice-delta-num">${formatSigned(d)}</span>
-        </button>
+          <div class="voice-delta-stepper">
+            <button type="button" class="voice-step-btn" data-voice-step-idx="${idx}" data-voice-step="-1" aria-label="${escapeHtml(p.name)} 减1">−</button>
+            <button type="button" class="voice-delta-num-btn" data-voice-flip-idx="${idx}" title="点击反转正负号">${formatSigned(d)}</button>
+            <button type="button" class="voice-step-btn" data-voice-step-idx="${idx}" data-voice-step="1" aria-label="${escapeHtml(p.name)} 加1">+</button>
+          </div>
+        </div>
       `;
     }).join('');
 
     const hintEl = $('voicePreviewHint');
     if (pending.ambiguousUnsigned) {
-      hintEl.textContent = '未检测到「加/减」，默认按正数记入；点击任意一家卡片可切换为负数（-）或点下方补齐平衡。';
+      hintEl.textContent = '未听清「赢/输」，默认按正数记入；点数字可反转正负号，点 −/+ 可微调，也可点「继续说下一家」累加。';
     } else {
-      hintEl.textContent = '点击任意一家卡片可快速反转正负号（+/-），核对无误后点击记入。';
+      hintEl.textContent = '点数字反转正负号，点 −/+ 微调张数；也可点「继续说下一家」接着报其他家。';
     }
 
     const autoBalBtn = $('voiceAutoBalanceBtn');
@@ -1212,6 +1233,7 @@
     }
 
     previewEl.classList.remove('hidden');
+    refreshVoiceMicButtonLabel();
   }
 
   function commitVoicePending() {
@@ -1232,11 +1254,14 @@
     setVoiceStatus('✅ 已记入账本！继续点击说话即可记下一笔。');
   }
 
-  function handleVoiceText(rawText, { fromSpeech = false } = {}) {
-    const text = String(rawText || '').trim();
-    if (!text) {
-      clearVoicePreview();
-      setVoiceStatus('请先说出或输入记牌内容，例如「东家加3张，南家减3张」。', 'error');
+  function handleVoiceText(rawTextOrCandidates, { fromSpeech = false, allowMerge = false } = {}) {
+    const candidates = Array.isArray(rawTextOrCandidates)
+      ? rawTextOrCandidates.map((s) => String(s || '').trim()).filter(Boolean)
+      : [String(rawTextOrCandidates || '').trim()].filter(Boolean);
+
+    if (candidates.length === 0) {
+      if (!allowMerge) clearVoicePreview();
+      setVoiceStatus('请先说出或输入记牌内容，例如「东家赢3张，南家输3张」。', 'error');
       return;
     }
 
@@ -1245,9 +1270,16 @@
       return;
     }
 
-    const res = window.QueqianVoiceParser.parseVoiceScoreCommand(text, state.scoreboard.players);
+    const res = window.QueqianVoiceParser.parseBestAlternative
+      ? window.QueqianVoiceParser.parseBestAlternative(candidates, state.scoreboard.players)
+      : window.QueqianVoiceParser.parseVoiceScoreCommand(candidates[0], state.scoreboard.players);
+
+    if (res.rawText && $('voiceScoreInput').value.trim() !== res.rawText) {
+      $('voiceScoreInput').value = res.rawText;
+    }
+
     if (res.error) {
-      clearVoicePreview();
+      if (!allowMerge) clearVoicePreview();
       setVoiceStatus(`⚠️ ${res.error}`, 'error');
       return;
     }
@@ -1264,24 +1296,50 @@
       return;
     }
 
-    state.voice.pending = {
-      deltas: [...res.deltas],
-      summary: res.summary,
-      loserForWheel: res.loserForWheel,
-      rawText: res.rawText,
-      ambiguousUnsigned: Boolean(res.ambiguousUnsigned)
-    };
+    // Merge into existing draft when speaking one player at a time (custom mode)
+    const shouldMerge = allowMerge
+      && state.voice.pending
+      && res.mode === 'custom'
+      && Array.isArray(res.touched)
+      && res.touched.length > 0
+      && res.touched.length < 4;
 
-    const sum = res.deltas.reduce((a, b) => a + b, 0);
-    if (fromSpeech && state.voice.autoCommit && !res.ambiguousUnsigned && sum === 0) {
+    if (shouldMerge) {
+      const mergedDeltas = [...state.voice.pending.deltas];
+      res.touched.forEach((idx) => {
+        mergedDeltas[idx] = res.deltas[idx];
+      });
+      const combinedRaw = [state.voice.pending.rawText, res.rawText].filter(Boolean).join('，');
+      const shortSummary = combinedRaw.length > 28 ? `${combinedRaw.slice(0, 28)}…` : combinedRaw;
+      const minDelta = Math.min(...mergedDeltas);
+      state.voice.pending = {
+        deltas: mergedDeltas,
+        summary: `🎙️ 语音记牌：${shortSummary}`,
+        loserForWheel: minDelta < 0 ? mergedDeltas.indexOf(minDelta) : null,
+        rawText: combinedRaw,
+        ambiguousUnsigned: Boolean(res.ambiguousUnsigned && state.voice.pending.ambiguousUnsigned)
+      };
+    } else {
+      state.voice.pending = {
+        deltas: [...res.deltas],
+        summary: res.summary,
+        loserForWheel: res.loserForWheel,
+        rawText: res.rawText,
+        ambiguousUnsigned: Boolean(res.ambiguousUnsigned)
+      };
+    }
+
+    const sum = state.voice.pending.deltas.reduce((a, b) => a + b, 0);
+    const nonZeroCount = state.voice.pending.deltas.filter((d) => d !== 0).length;
+    if (fromSpeech && state.voice.autoCommit && !state.voice.pending.ambiguousUnsigned && sum === 0 && nonZeroCount >= 2) {
       commitVoicePending();
       return;
     }
 
     renderVoicePreview();
     setVoiceStatus(sum === 0
-      ? '✨ 已识别并算好四家加减（账目平衡），点击「确认记入这一笔」即可入账。'
-      : `✨ 已识别加减（当前净差 ${formatSigned(sum)}），可点卡片反转正负或直接记入。`
+      ? '✨ 已算好四家加减（账目平衡），点击「确认记入这一笔」即可入账。'
+      : `✨ 已识别（当前净差 ${formatSigned(sum)}），可点「继续说下一家」接着报，或点卡片微调/补齐。`
     );
   }
 
@@ -1309,37 +1367,81 @@
     const rec = new SpeechRecognition();
     rec.lang = 'zh-CN';
     rec.interimResults = true;
-    rec.continuous = false;
-    rec.maxAlternatives = 1;
+    rec.continuous = true;
+    rec.maxAlternatives = 5;
+
+    let sessionSegments = []; // Array of alternative arrays per finalized segment
+    let latestInterim = '';
+
+    function buildCombinedCandidates() {
+      // Combine finalized segments into up to 5 full-utterance candidates
+      if (sessionSegments.length === 0) {
+        return latestInterim ? [latestInterim] : [];
+      }
+      const primary = sessionSegments.map((alts) => alts[0]).join('，');
+      const set = new Set([primary]);
+      // Generate alternative combinations from each segment's top alternatives
+      sessionSegments.forEach((alts, segIdx) => {
+        for (let k = 1; k < Math.min(alts.length, 5); k++) {
+          const combo = sessionSegments.map((a, i) => (i === segIdx ? alts[k] : a[0])).join('，');
+          set.add(combo);
+        }
+      });
+      if (latestInterim) {
+        set.add(`${primary}，${latestInterim}`);
+      }
+      return Array.from(set);
+    }
 
     rec.onstart = () => {
+      sessionSegments = [];
+      latestInterim = '';
       state.voice.finalizedInSession = false;
+      clearVoiceSilenceTimer();
       setVoiceListeningUI(true);
-      setVoiceStatus('🎙️ 正在聆听…请直接说每家加减张数（如「东家加6张，其余三家各减2张」）', 'listening');
+      setVoiceStatus('🎙️ 正在连续聆听…可一口气报多家（如「东家赢5张，南家输2张，西家输3张」），停顿 2.5 秒自动结束', 'listening');
     };
 
     rec.onresult = (event) => {
-      let interim = '';
-      let finalText = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalText += transcript;
+      clearVoiceSilenceTimer();
+      latestInterim = '';
+      const rebuiltFinals = [];
+      for (let i = 0; i < event.results.length; i++) {
+        const resObj = event.results[i];
+        if (resObj.isFinal) {
+          const alts = [];
+          for (let a = 0; a < resObj.length; a++) {
+            const t = String(resObj[a].transcript || '').trim();
+            if (t && !alts.includes(t)) alts.push(t);
+          }
+          if (alts.length > 0) rebuiltFinals.push(alts);
         } else {
-          interim += transcript;
+          latestInterim += String(resObj[0].transcript || '');
         }
       }
-      const combined = (finalText || interim).trim();
-      if (combined) {
-        $('voiceScoreInput').value = combined;
+      sessionSegments = rebuiltFinals;
+      latestInterim = latestInterim.trim();
+
+      const display = [
+        sessionSegments.map((a) => a[0]).join('，'),
+        latestInterim
+      ].filter(Boolean).join(' ');
+      if (display) {
+        $('voiceScoreInput').value = display;
       }
-      if (finalText.trim()) {
-        state.voice.finalizedInSession = true;
-        handleVoiceText(finalText.trim(), { fromSpeech: true });
-      }
+
+      // Give the user 2.5 seconds of natural pause between players before auto-stopping
+      voiceSilenceTimer = setTimeout(() => {
+        if (state.voice.listening) {
+          try {
+            rec.stop();
+          } catch (_) {}
+        }
+      }, 2500);
     };
 
     rec.onerror = (event) => {
+      clearVoiceSilenceTimer();
       setVoiceListeningUI(false);
       const code = event.error;
       if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -1354,11 +1456,17 @@
     };
 
     rec.onend = () => {
+      clearVoiceSilenceTimer();
       const wasListening = state.voice.listening;
       setVoiceListeningUI(false);
-      const val = $('voiceScoreInput').value.trim();
-      if (wasListening && !state.voice.finalizedInSession && val) {
-        handleVoiceText(val, { fromSpeech: true });
+      if (!wasListening) return;
+
+      const candidates = buildCombinedCandidates();
+      const fallbackText = $('voiceScoreInput').value.trim();
+      if (candidates.length > 0) {
+        handleVoiceText(candidates, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
+      } else if (fallbackText) {
+        handleVoiceText(fallbackText, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
       }
     };
 
@@ -1372,6 +1480,7 @@
       return;
     }
     if (state.voice.listening) {
+      clearVoiceSilenceTimer();
       try {
         state.voice.recognition.stop();
       } catch (_) {
@@ -2258,14 +2367,25 @@
     });
 
     $('voicePreviewPills').addEventListener('click', (e) => {
-      const pill = e.target.closest('[data-voice-flip-idx]');
-      if (!pill || !state.voice.pending) return;
-      const idx = Number(pill.dataset.voiceFlipIdx);
-      const cur = state.voice.pending.deltas[idx] || 0;
-      if (cur !== 0) {
-        state.voice.pending.deltas[idx] = -cur;
+      if (!state.voice.pending) return;
+      const stepBtn = e.target.closest('[data-voice-step-idx]');
+      if (stepBtn) {
+        const idx = Number(stepBtn.dataset.voiceStepIdx);
+        const step = Number(stepBtn.dataset.voiceStep);
+        state.voice.pending.deltas[idx] = (state.voice.pending.deltas[idx] || 0) + step;
         state.voice.pending.ambiguousUnsigned = false;
         renderVoicePreview();
+        return;
+      }
+      const flipBtn = e.target.closest('[data-voice-flip-idx]');
+      if (flipBtn) {
+        const idx = Number(flipBtn.dataset.voiceFlipIdx);
+        const cur = state.voice.pending.deltas[idx] || 0;
+        if (cur !== 0) {
+          state.voice.pending.deltas[idx] = -cur;
+          state.voice.pending.ambiguousUnsigned = false;
+          renderVoicePreview();
+        }
       }
     });
 
