@@ -67,7 +67,7 @@
       recordStartedAt: 0,
       recordCanceled: false,
       geminiKey: '',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: 'gemini-3.5-flash-lite',
       autoCommit: false,
       pending: null,
       finalizedInSession: false
@@ -1430,7 +1430,7 @@
 
   async function callGeminiVoiceScore({ base64Audio = null, mimeType = null, rawText = null }) {
     const apiKey = state.voice.geminiKey.trim();
-    const model = state.voice.geminiModel || 'gemini-2.5-flash';
+    const model = state.voice.geminiModel || 'gemini-3.5-flash-lite';
     if (!apiKey) {
       return { error: '请先配置 Gemini API Key' };
     }
@@ -1722,7 +1722,12 @@
     try {
       state.voice.autoCommit = localStorage.getItem(STORAGE_KEYS.voiceAutoCommit) === '1';
       state.voice.geminiKey = localStorage.getItem(STORAGE_KEYS.geminiApiKey) || '';
-      state.voice.geminiModel = localStorage.getItem(STORAGE_KEYS.geminiModel) || 'gemini-2.5-flash';
+      let savedModel = localStorage.getItem(STORAGE_KEYS.geminiModel) || 'gemini-3.5-flash-lite';
+      if (savedModel === 'gemini-2.5-flash' || savedModel === 'gemini-2.5-flash-lite') {
+        savedModel = 'gemini-3.5-flash-lite';
+        localStorage.setItem(STORAGE_KEYS.geminiModel, savedModel);
+      }
+      state.voice.geminiModel = savedModel;
     } catch (_) {
       state.voice.autoCommit = false;
     }
@@ -2751,7 +2756,7 @@
 
     const saveGeminiKeyConfig = () => {
       const key = $('voiceGeminiKeyInput').value.trim();
-      const model = $('voiceGeminiModelSelect').value || 'gemini-2.5-flash';
+      const model = $('voiceGeminiModelSelect').value || 'gemini-3.5-flash-lite';
       if (!key || key.length < 15) {
         showToast('请粘贴有效的 Gemini API Key（通常以 AIza 开头）', true);
         return;
