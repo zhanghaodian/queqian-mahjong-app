@@ -1599,9 +1599,89 @@ input:focus, select:focus, textarea:focus {
   color: var(--felt-deep);
 }
 
-.voice-score-sub {
+.voice-engine-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: #fdf1e2;
+  color: #a8560d;
+  border: 1px solid rgba(168, 86, 13, 0.22);
+}
+
+.voice-engine-badge.ai {
+  background: #dff3ea;
+  color: #125d42;
+  border-color: rgba(18, 93, 66, 0.28);
+}
+
+.voice-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voice-key-btn {
+  padding: 4px 9px !important;
+  font-size: 11.5px !important;
+}
+
+.voice-key-panel {
+  background: #fffdf8;
+  border: 1px solid rgba(27, 107, 79, 0.28);
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.voice-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.voice-key-row input {
+  flex: 1;
+  min-width: 170px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: none;
+}
+
+.voice-key-row select {
+  padding: 7px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
   font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+
+.voice-key-row input:focus,
+.voice-key-row select:focus {
+  border-color: var(--jade);
+}
+
+.voice-key-note {
+  margin: 0;
+  font-size: 11.5px;
   color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.voice-key-note a {
+  color: var(--jade);
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .voice-auto-toggle {
@@ -1644,13 +1724,22 @@ input:focus, select:focus, textarea:focus {
   transition: transform 0.12s, background 0.15s, box-shadow 0.15s;
 }
 
-.btn-voice-mic:hover {
+.btn-voice-mic:hover:not(:disabled) {
   background: var(--jade);
+}
+
+.btn-voice-mic:disabled {
+  opacity: 0.72;
+  cursor: wait;
 }
 
 .btn-voice-mic.listening {
   background: #c0392b;
   box-shadow: 0 0 0 4px rgba(192, 57, 43, 0.22);
+}
+
+.btn-voice-mic.processing {
+  background: #2b5e8e;
 }
 
 .voice-mic-dot {

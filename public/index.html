@@ -377,12 +377,38 @@
                 <div class="voice-score-head">
                   <div class="voice-score-title-wrap">
                     <span class="voice-score-title">🎙️ 语音记牌</span>
-                    <span class="voice-score-sub">说出每家增减张数或胡牌方式，自动算好加减</span>
+                    <span class="voice-engine-badge" id="voiceEngineBadge">浏览器识别</span>
                   </div>
-                  <label class="voice-auto-toggle" title="识别成功且四家账目平衡时，无需手动确认直接入账">
-                    <input type="checkbox" id="voiceAutoCommitToggle" />
-                    <span>平衡自动记入</span>
-                  </label>
+                  <div class="voice-head-tools">
+                    <button type="button" class="btn btn-ghost btn-sm voice-key-btn" id="voiceKeyConfigBtn">🔑 配置 AI Key</button>
+                    <label class="voice-auto-toggle" title="识别成功且四家账目平衡时，无需手动确认直接入账">
+                      <input type="checkbox" id="voiceAutoCommitToggle" />
+                      <span>平衡自动记入</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Collapsible Gemini API Key Settings -->
+                <div class="voice-key-panel hidden" id="voiceKeyPanel">
+                  <div class="voice-key-row">
+                    <input
+                      type="password"
+                      id="voiceGeminiKeyInput"
+                      placeholder="粘贴 Gemini API Key（AIza...）"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                    <select id="voiceGeminiModelSelect" aria-label="Gemini 模型">
+                      <option value="gemini-2.5-flash" selected>gemini-2.5-flash（推荐）</option>
+                      <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite（极速）</option>
+                    </select>
+                    <button type="button" class="btn btn-emerald btn-sm" id="saveVoiceKeyBtn">保存启用</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="clearVoiceKeyBtn">清除</button>
+                  </div>
+                  <p class="voice-key-note">
+                    配置后将直接把录音发给 Gemini AI 听音算分，精准抗口音与麻将噪音。Key 仅存在你本机浏览器（<code>localStorage</code>），不会上传到服务器。
+                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">免费获取 Gemini Key ↗</a>
+                  </p>
                 </div>
 
                 <div class="voice-controls-row">
@@ -390,11 +416,12 @@
                     <span class="voice-mic-dot" aria-hidden="true"></span>
                     <span id="voiceScoreMicLabel">点击说话记牌</span>
                   </button>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" id="voiceCancelRecBtn">取消</button>
                   <div class="voice-input-wrap">
                     <input
                       type="text"
                       id="voiceScoreInput"
-                      placeholder="也可直接说/输入：东家加3张，南家减1张，西家减2张…"
+                      placeholder="也可直接说/输入：东家加1张，南家输3张，西家赢2张…"
                       autocomplete="off"
                     />
                     <button type="button" class="btn btn-ghost btn-sm" id="voiceScoreParseBtn">解析</button>
@@ -402,7 +429,7 @@
                 </div>
 
                 <div class="voice-status-line" id="voiceScoreStatus">
-                  支持方位（东南西北/1~4号）与当前自定义昵称，也支持说「撤销上一笔」。
+                  配置 Gemini Key 后开启高精准 AI 听音记牌；未配置时使用浏览器自带语音识别。
                 </div>
 
                 <div class="voice-examples-row" id="voiceExampleChips">

@@ -58,8 +58,16 @@
     // Voice scoreboard state
     voice: {
       listening: false,
+      processing: false,
       supported: false,
       recognition: null,
+      mediaRecorder: null,
+      mediaStream: null,
+      audioChunks: [],
+      recordStartedAt: 0,
+      recordCanceled: false,
+      geminiKey: '',
+      geminiModel: 'gemini-2.5-flash',
       autoCommit: false,
       pending: null,
       finalizedInSession: false
@@ -115,7 +123,9 @@
     nickname: 'queqian_nickname_v1',
     scoreboard: 'queqian_scoreboard_v1',
     wheel: 'queqian_wheel_v1',
-    voiceAutoCommit: 'queqian_voice_auto_v1'
+    voiceAutoCommit: 'queqian_voice_auto_v1',
+    geminiApiKey: 'queqian_gemini_api_key_v1',
+    geminiModel: 'queqian_gemini_model_v1'
   };
 
   // ---------------- Audio (Subtle Mahjong Tile Clack) ----------------
@@ -1128,13 +1138,22 @@
     showToast('已记入账本！');
   }
 
-  // ---------------- Voice Scoreboard (Web Speech API) ----------------
+  // ---------------- Voice Scoreboard (Gemini AI Audio + Web Speech Fallback) ----------------
   let voiceSilenceTimer = null;
+  let voiceRecTimer = null;
+  const MAX_AI_RECORD_MS = 20000;
 
   function clearVoiceSilenceTimer() {
     if (voiceSilenceTimer) {
       clearTimeout(voiceSilenceTimer);
       voiceSilenceTimer = null;
+    }
+  }
+
+  function clearVoiceRecTimer() {
+    if (voiceRecTimer) {
+      clearInterval(voiceRecTimer);
+      voiceRecTimer = null;
     }
   }
 
@@ -1146,22 +1165,67 @@
     if (mode) el.classList.add(mode);
   }
 
+  function isGeminiVoiceEnabled() {
+    return Boolean(state.voice.geminiKey && state.voice.geminiKey.trim().length > 10);
+  }
+
+  function refreshVoiceEngineUI() {
+    const badge = $('voiceEngineBadge');
+    const keyBtn = $('voiceKeyConfigBtn');
+    const aiOn = isGeminiVoiceEnabled();
+    if (badge) {
+      badge.textContent = aiOn ? `✨ Gemini AI（${state.voice.geminiModel}）` : '浏览器识别（建议配 AI Key）';
+      badge.classList.toggle('ai', aiOn);
+    }
+    if (keyBtn) {
+      keyBtn.textContent = aiOn ? '🔑 已配 AI Key' : '🔑 配置 AI Key';
+    }
+    refreshVoiceMicButtonLabel();
+  }
+
+  function formatRecSeconds(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    return `00:${String(sec).padStart(2, '0')}`;
+  }
+
   function refreshVoiceMicButtonLabel() {
+    const btn = $('voiceScoreMicBtn');
     const label = $('voiceScoreMicLabel');
+    const cancelBtn = $('voiceCancelRecBtn');
     if (!label) return;
-    if (state.voice.listening) {
-      label.textContent = '正在听…说完了点这里';
+
+    if (btn) {
+      btn.disabled = state.voice.processing;
+      btn.classList.toggle('listening', state.voice.listening);
+      btn.classList.toggle('processing', state.voice.processing);
+    }
+    if (cancelBtn) {
+      cancelBtn.classList.toggle('hidden', !state.voice.listening);
+    }
+
+    if (state.voice.processing) {
+      label.textContent = 'Gemini 正在听音算分…';
+    } else if (state.voice.listening) {
+      if (isGeminiVoiceEnabled() && state.voice.recordStartedAt) {
+        const elapsed = formatRecSeconds(Date.now() - state.voice.recordStartedAt);
+        label.textContent = `录音中 ${elapsed} · 说完点此识别`;
+      } else {
+        label.textContent = '正在听…说完了点这里';
+      }
     } else if (state.voice.pending) {
-      label.textContent = '继续说下一家';
+      label.textContent = isGeminiVoiceEnabled() ? '继续录下一家（AI）' : '继续说下一家';
     } else {
-      label.textContent = '点击说话记牌';
+      label.textContent = isGeminiVoiceEnabled() ? '点击录音记牌（AI）' : '点击说话记牌';
     }
   }
 
   function setVoiceListeningUI(active) {
     state.voice.listening = active;
-    const btn = $('voiceScoreMicBtn');
-    if (btn) btn.classList.toggle('listening', active);
+    refreshVoiceMicButtonLabel();
+  }
+
+  function setVoiceProcessingUI(active) {
+    state.voice.processing = active;
     refreshVoiceMicButtonLabel();
   }
 
@@ -1216,9 +1280,9 @@
 
     const hintEl = $('voicePreviewHint');
     if (pending.ambiguousUnsigned) {
-      hintEl.textContent = '未听清「赢/输」，默认按正数记入；点数字可反转正负号，点 −/+ 可微调，也可点「继续说下一家」累加。';
+      hintEl.textContent = '未听清「赢/输」，默认按正数记入；点数字可反转正负号，点 −/+ 可微调，也可点「继续录下一家」累加。';
     } else {
-      hintEl.textContent = '点数字反转正负号，点 −/+ 微调张数；也可点「继续说下一家」接着报其他家。';
+      hintEl.textContent = '点数字反转正负号，点 −/+ 微调张数；核对无误后点击「确认记入这一笔」。';
     }
 
     const autoBalBtn = $('voiceAutoBalanceBtn');
@@ -1251,30 +1315,11 @@
     applyScoreEntry([...pending.deltas], pending.summary, loserIdx);
     clearVoicePreview();
     $('voiceScoreInput').value = '';
-    setVoiceStatus('✅ 已记入账本！继续点击说话即可记下一笔。');
+    setVoiceStatus('✅ 已记入账本！继续点击录音即可记下一笔。');
   }
 
-  function handleVoiceText(rawTextOrCandidates, { fromSpeech = false, allowMerge = false } = {}) {
-    const candidates = Array.isArray(rawTextOrCandidates)
-      ? rawTextOrCandidates.map((s) => String(s || '').trim()).filter(Boolean)
-      : [String(rawTextOrCandidates || '').trim()].filter(Boolean);
-
-    if (candidates.length === 0) {
-      if (!allowMerge) clearVoicePreview();
-      setVoiceStatus('请先说出或输入记牌内容，例如「东家赢3张，南家输3张」。', 'error');
-      return;
-    }
-
-    if (!window.QueqianVoiceParser) {
-      setVoiceStatus('语音解析模块未加载，请刷新页面重试。', 'error');
-      return;
-    }
-
-    const res = window.QueqianVoiceParser.parseBestAlternative
-      ? window.QueqianVoiceParser.parseBestAlternative(candidates, state.scoreboard.players)
-      : window.QueqianVoiceParser.parseVoiceScoreCommand(candidates[0], state.scoreboard.players);
-
-    if (res.rawText && $('voiceScoreInput').value.trim() !== res.rawText) {
+  function applyParsedVoiceResult(res, { fromSpeech = false, allowMerge = false } = {}) {
+    if (res.rawText) {
       $('voiceScoreInput').value = res.rawText;
     }
 
@@ -1296,17 +1341,19 @@
       return;
     }
 
-    // Merge into existing draft when speaking one player at a time (custom mode)
+    const touched = Array.isArray(res.touched)
+      ? res.touched
+      : res.deltas.map((d, i) => (d !== 0 ? i : -1)).filter((i) => i !== -1);
+
     const shouldMerge = allowMerge
       && state.voice.pending
       && res.mode === 'custom'
-      && Array.isArray(res.touched)
-      && res.touched.length > 0
-      && res.touched.length < 4;
+      && touched.length > 0
+      && touched.length < 4;
 
     if (shouldMerge) {
       const mergedDeltas = [...state.voice.pending.deltas];
-      res.touched.forEach((idx) => {
+      touched.forEach((idx) => {
         mergedDeltas[idx] = res.deltas[idx];
       });
       const combinedRaw = [state.voice.pending.rawText, res.rawText].filter(Boolean).join('，');
@@ -1339,144 +1386,489 @@
     renderVoicePreview();
     setVoiceStatus(sum === 0
       ? '✨ 已算好四家加减（账目平衡），点击「确认记入这一笔」即可入账。'
-      : `✨ 已识别（当前净差 ${formatSigned(sum)}），可点「继续说下一家」接着报，或点卡片微调/补齐。`
+      : `✨ 已识别（当前净差 ${formatSigned(sum)}），可点「继续录下一家」接着报，或点卡片微调/补齐。`
     );
+  }
+
+  function buildGeminiMahjongPrompt() {
+    const players = state.scoreboard.players;
+    return [
+      '你是一位精通中国麻将算分的语音记牌助手。请仔细理解说话人在麻将桌上汇报的四家张数/分数增减，并严格输出 JSON（不要 markdown 代码块，不要任何多余文字）。',
+      '',
+      '当前四位玩家（固定数组索引 0~3）：',
+      `0: 东家（当前昵称：${players[0].name}）`,
+      `1: 南家（当前昵称：${players[1].name}）`,
+      `2: 西家（当前昵称：${players[2].name}）`,
+      `3: 北家（当前昵称：${players[3].name}）`,
+      '',
+      '规则与算分逻辑：',
+      '1. 用户常说「张」「张牌」「分」「番」「筹码」，统一换算为整数 deltas（长度必须严格为 4，顺序为 [东, 南, 西, 北]）。',
+      '2. 常见麻将说法：',
+      '   - 逐家增减：「东家加1张，南家输3张，西家赢两张」=> [1, -3, 2, 0]；赢/加/收/得为正，输/减/扣/赔/付为负。',
+      '   - 自摸/暗杠：「东家自摸3张」=> 东 +9，其余三家各 -3 => [9, -3, -3, -3]（若明确说「共收6张/总共6张」则东 +6，其余各 -2）。',
+      '   - 点炮/明杠/给牌：「南家点炮东家4张」「东家胡南家4张」「南家给东家4张」=> [4, -4, 0, 0]。',
+      '   - 赢家+三家记张：「东家胡了，南家记2张，西家记3张，北家记1张」=> 南 -2、西 -3、北 -1、东自动汇总 +6 => [6, -2, -3, -1]。',
+      '   - 炸胡/包牌：「南家炸胡，其余三家各2张」=> [2, -6, 2, 2]。',
+      '   - 若用户说「撤销」「撤回」「撤销上一笔」，返回 action: "undo"。',
+      '3. 若音频听不清、静音或与麻将记牌无关，返回 action: "error" 并在 error 中用简短中文说明原因。',
+      '',
+      '严格返回 JSON 对象：',
+      '{"action":"score"|"undo"|"error","transcript":"准确中文原话","deltas":[0,0,0,0],"summary":"简短中文摘要（20字内）","loserIdx":null或0到3,"error":""}'
+    ].join('\n');
+  }
+
+  function extractJsonObject(text) {
+    const cleaned = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch (_) {
+      const m = cleaned.match(/\{[\s\S]*\}/);
+      if (m) return JSON.parse(m[0]);
+      throw new Error('AI 返回格式无法解析');
+    }
+  }
+
+  async function callGeminiVoiceScore({ base64Audio = null, mimeType = null, rawText = null }) {
+    const apiKey = state.voice.geminiKey.trim();
+    const model = state.voice.geminiModel || 'gemini-2.5-flash';
+    if (!apiKey) {
+      return { error: '请先配置 Gemini API Key' };
+    }
+
+    const parts = [{ text: buildGeminiMahjongPrompt() }];
+    if (base64Audio && mimeType) {
+      parts.push({
+        inlineData: {
+          mimeType,
+          data: base64Audio
+        }
+      });
+    } else if (rawText) {
+      parts.push({
+        text: `以下是可能包含错别字或同音字的中文语音转写文本，请按中文读音与麻将语境还原并计算：\n${rawText}`
+      });
+    } else {
+      return { error: '没有可发送的音频或文本' };
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1
+        }
+      })
+    });
+
+    if (!resp.ok) {
+      let errMsg = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson && errJson.error && errJson.error.message) {
+          errMsg = errJson.error.message;
+        }
+      } catch (_) {}
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        return { error: `Gemini API Key 无效或无权限（${errMsg}），请点「🔑 配置 AI Key」检查` };
+      }
+      if (resp.status === 429) {
+        return { error: 'Gemini 调用触发频率限制，请稍等几秒再试' };
+      }
+      return { error: `Gemini 识别失败：${errMsg}` };
+    }
+
+    const data = await resp.json();
+    const candidateText = data
+      && data.candidates
+      && data.candidates[0]
+      && data.candidates[0].content
+      && data.candidates[0].content.parts
+      && data.candidates[0].content.parts.map((p) => p.text || '').join('');
+
+    if (!candidateText) {
+      return { error: 'Gemini 未返回有效内容，请重新录一次' };
+    }
+
+    const parsed = extractJsonObject(candidateText);
+    const transcript = String(parsed.transcript || rawText || '').trim();
+
+    if (parsed.action === 'undo') {
+      return { action: 'undo', rawText: transcript || '撤销上一笔', summary: '🎙️ AI 语音指令：撤销上一笔' };
+    }
+    if (parsed.action === 'error') {
+      return { error: parsed.error || '未能听清记牌内容，请再说一遍', rawText: transcript };
+    }
+
+    const rawDeltas = Array.isArray(parsed.deltas) ? parsed.deltas : [];
+    const deltas = [0, 1, 2, 3].map((i) => Math.trunc(Number(rawDeltas[i] || 0)));
+    if (deltas.every((d) => d === 0)) {
+      return { error: parsed.error || '听到了内容但没有识别出有效加减张数，请再说一次', rawText: transcript };
+    }
+
+    const touched = deltas.map((d, i) => (d !== 0 ? i : -1)).filter((i) => i !== -1);
+    const minDelta = Math.min(...deltas);
+    const loserIdx = (typeof parsed.loserIdx === 'number' && parsed.loserIdx >= 0 && parsed.loserIdx <= 3)
+      ? parsed.loserIdx
+      : (minDelta < 0 ? deltas.indexOf(minDelta) : null);
+    const sumText = String(parsed.summary || transcript || '语音记牌').trim();
+
+    return {
+      action: 'score',
+      mode: touched.length >= 2 && deltas.reduce((a, b) => a + b, 0) === 0 ? 'ai_full' : 'custom',
+      rawText: transcript,
+      deltas,
+      touched,
+      loserForWheel: loserIdx,
+      ambiguousUnsigned: false,
+      summary: `✨ ${sumText}`
+    };
+  }
+
+  function getBestAudioMimeType() {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return '';
+    }
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus',
+      'audio/ogg'
+    ];
+    for (const type of candidates) {
+      if (MediaRecorder.isTypeSupported(type)) return type;
+    }
+    return '';
+  }
+
+  function stripMimeCodecs(mime) {
+    const base = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (base === 'audio/webm' || base === 'audio/mp4' || base === 'audio/ogg' || base === 'audio/wav' || base === 'audio/mpeg' || base === 'audio/aac') {
+      return base;
+    }
+    return 'audio/webm';
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const str = String(reader.result || '');
+        const commaIdx = str.indexOf(',');
+        resolve(commaIdx >= 0 ? str.slice(commaIdx + 1) : str);
+      };
+      reader.onerror = () => reject(new Error('音频编码失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function stopMediaTracks() {
+    if (state.voice.mediaStream) {
+      try {
+        state.voice.mediaStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      state.voice.mediaStream = null;
+    }
+  }
+
+  async function startGeminiAudioRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('当前浏览器不支持录音接口，请使用 Chrome / Safari 或右侧文本输入框', true);
+      setVoiceStatus('⚠️ 当前浏览器不支持 MediaRecorder 录音，可点击右侧输入框配合手机键盘语音转文字使用。', 'error');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.voice.mediaStream = stream;
+      state.voice.audioChunks = [];
+      state.voice.recordCanceled = false;
+
+      const mimeType = getBestAudioMimeType();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      state.voice.mediaRecorder = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          state.voice.audioChunks.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        clearVoiceRecTimer();
+        stopMediaTracks();
+        const durationMs = Date.now() - state.voice.recordStartedAt;
+        const wasCanceled = state.voice.recordCanceled;
+        const chunks = state.voice.audioChunks;
+        state.voice.mediaRecorder = null;
+        state.voice.audioChunks = [];
+        setVoiceListeningUI(false);
+
+        if (wasCanceled) {
+          setVoiceStatus('已取消录音。');
+          return;
+        }
+        if (durationMs < 350 || chunks.length === 0) {
+          setVoiceStatus('⚠️ 录音时间太短，请按一下开始说话，说完再点结束。', 'error');
+          return;
+        }
+
+        const finalMime = stripMimeCodecs(recorder.mimeType || mimeType || 'audio/webm');
+        const audioBlob = new Blob(chunks, { type: finalMime });
+
+        setVoiceProcessingUI(true);
+        setVoiceStatus('⏳ 正在把录音发给 Gemini AI 听音算分…');
+
+        try {
+          const base64Audio = await blobToBase64(audioBlob);
+          const result = await callGeminiVoiceScore({ base64Audio, mimeType: finalMime });
+          applyParsedVoiceResult(result, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
+        } catch (err) {
+          setVoiceStatus(`⚠️ Gemini 听音请求失败：${err.message}`, 'error');
+        } finally {
+          setVoiceProcessingUI(false);
+        }
+      };
+
+      state.voice.recordStartedAt = Date.now();
+      recorder.start();
+      setVoiceListeningUI(true);
+      setVoiceStatus('🎙️ 正在录音（Gemini AI 听音）…可一口气报完四家，说完点击红色按钮立刻识别！', 'listening');
+
+      clearVoiceRecTimer();
+      voiceRecTimer = setInterval(() => {
+        if (!state.voice.listening) {
+          clearVoiceRecTimer();
+          return;
+        }
+        refreshVoiceMicButtonLabel();
+        if (Date.now() - state.voice.recordStartedAt >= MAX_AI_RECORD_MS) {
+          stopGeminiAudioRecording(false);
+        }
+      }, 300);
+    } catch (err) {
+      stopMediaTracks();
+      setVoiceListeningUI(false);
+      if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+        setVoiceStatus('⚠️ 麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问后重试。', 'error');
+      } else {
+        setVoiceStatus(`⚠️ 无法启动麦克风：${err.message}`, 'error');
+      }
+    }
+  }
+
+  function stopGeminiAudioRecording(cancel = false) {
+    state.voice.recordCanceled = Boolean(cancel);
+    clearVoiceRecTimer();
+    if (state.voice.mediaRecorder && state.voice.mediaRecorder.state !== 'inactive') {
+      try {
+        state.voice.mediaRecorder.stop();
+      } catch (_) {
+        stopMediaTracks();
+        setVoiceListeningUI(false);
+      }
+    } else {
+      stopMediaTracks();
+      setVoiceListeningUI(false);
+    }
+  }
+
+  async function handleVoiceText(rawTextOrCandidates, { fromSpeech = false, allowMerge = false } = {}) {
+    const candidates = Array.isArray(rawTextOrCandidates)
+      ? rawTextOrCandidates.map((s) => String(s || '').trim()).filter(Boolean)
+      : [String(rawTextOrCandidates || '').trim()].filter(Boolean);
+
+    if (candidates.length === 0) {
+      if (!allowMerge) clearVoicePreview();
+      setVoiceStatus('请先说出或输入记牌内容，例如「东家加1张，南家输3张，西家赢2张」。', 'error');
+      return;
+    }
+
+    if (!window.QueqianVoiceParser) {
+      setVoiceStatus('语音解析模块未加载，请刷新页面重试。', 'error');
+      return;
+    }
+
+    const localRes = window.QueqianVoiceParser.parseBestAlternative
+      ? window.QueqianVoiceParser.parseBestAlternative(candidates, state.scoreboard.players)
+      : window.QueqianVoiceParser.parseVoiceScoreCommand(candidates[0], state.scoreboard.players);
+
+    // If local parser failed or saw ambiguous signs and Gemini Key is configured, let Gemini rescue the messy text!
+    if ((localRes.error || localRes.ambiguousUnsigned) && isGeminiVoiceEnabled()) {
+      setVoiceProcessingUI(true);
+      setVoiceStatus('⏳ 正在用 Gemini AI 纠偏理解这句话…');
+      try {
+        const aiRes = await callGeminiVoiceScore({ rawText: candidates[0] });
+        applyParsedVoiceResult(aiRes, { fromSpeech, allowMerge });
+      } catch (err) {
+        applyParsedVoiceResult(localRes, { fromSpeech, allowMerge });
+      } finally {
+        setVoiceProcessingUI(false);
+      }
+      return;
+    }
+
+    applyParsedVoiceResult(localRes, { fromSpeech, allowMerge });
   }
 
   function initVoiceScore() {
     try {
       state.voice.autoCommit = localStorage.getItem(STORAGE_KEYS.voiceAutoCommit) === '1';
+      state.voice.geminiKey = localStorage.getItem(STORAGE_KEYS.geminiApiKey) || '';
+      state.voice.geminiModel = localStorage.getItem(STORAGE_KEYS.geminiModel) || 'gemini-2.5-flash';
     } catch (_) {
       state.voice.autoCommit = false;
     }
+
     const toggle = $('voiceAutoCommitToggle');
     if (toggle) toggle.checked = state.voice.autoCommit;
+    const keyInput = $('voiceGeminiKeyInput');
+    if (keyInput) keyInput.value = state.voice.geminiKey;
+    const modelSel = $('voiceGeminiModelSelect');
+    if (modelSel) modelSel.value = state.voice.geminiModel;
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     state.voice.supported = Boolean(SpeechRecognition);
 
-    if (!SpeechRecognition) {
-      const micBtn = $('voiceScoreMicBtn');
-      if (micBtn) {
-        micBtn.title = '当前浏览器不支持网页直连麦克风，请点击右侧输入框配合手机键盘语音输入';
-      }
-      setVoiceStatus('当前浏览器暂不支持网页直接收音，点击右侧输入框使用手机键盘「麦克风语音转文字」同样可一键解析！');
-      return;
-    }
+    if (SpeechRecognition) {
+      const rec = new SpeechRecognition();
+      rec.lang = 'zh-CN';
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 5;
 
-    const rec = new SpeechRecognition();
-    rec.lang = 'zh-CN';
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 5;
+      let sessionSegments = [];
+      let latestInterim = '';
 
-    let sessionSegments = []; // Array of alternative arrays per finalized segment
-    let latestInterim = '';
-
-    function buildCombinedCandidates() {
-      // Combine finalized segments into up to 5 full-utterance candidates
-      if (sessionSegments.length === 0) {
-        return latestInterim ? [latestInterim] : [];
-      }
-      const primary = sessionSegments.map((alts) => alts[0]).join('，');
-      const set = new Set([primary]);
-      // Generate alternative combinations from each segment's top alternatives
-      sessionSegments.forEach((alts, segIdx) => {
-        for (let k = 1; k < Math.min(alts.length, 5); k++) {
-          const combo = sessionSegments.map((a, i) => (i === segIdx ? alts[k] : a[0])).join('，');
-          set.add(combo);
+      function buildCombinedCandidates() {
+        if (sessionSegments.length === 0) {
+          return latestInterim ? [latestInterim] : [];
         }
-      });
-      if (latestInterim) {
-        set.add(`${primary}，${latestInterim}`);
-      }
-      return Array.from(set);
-    }
-
-    rec.onstart = () => {
-      sessionSegments = [];
-      latestInterim = '';
-      state.voice.finalizedInSession = false;
-      clearVoiceSilenceTimer();
-      setVoiceListeningUI(true);
-      setVoiceStatus('🎙️ 正在连续聆听…可一口气报多家（如「东家赢5张，南家输2张，西家输3张」），停顿 2.5 秒自动结束', 'listening');
-    };
-
-    rec.onresult = (event) => {
-      clearVoiceSilenceTimer();
-      latestInterim = '';
-      const rebuiltFinals = [];
-      for (let i = 0; i < event.results.length; i++) {
-        const resObj = event.results[i];
-        if (resObj.isFinal) {
-          const alts = [];
-          for (let a = 0; a < resObj.length; a++) {
-            const t = String(resObj[a].transcript || '').trim();
-            if (t && !alts.includes(t)) alts.push(t);
+        const primary = sessionSegments.map((alts) => alts[0]).join('，');
+        const set = new Set([primary]);
+        sessionSegments.forEach((alts, segIdx) => {
+          for (let k = 1; k < Math.min(alts.length, 5); k++) {
+            const combo = sessionSegments.map((a, i) => (i === segIdx ? alts[k] : a[0])).join('，');
+            set.add(combo);
           }
-          if (alts.length > 0) rebuiltFinals.push(alts);
+        });
+        if (latestInterim) {
+          set.add(`${primary}，${latestInterim}`);
+        }
+        return Array.from(set);
+      }
+
+      rec.onstart = () => {
+        sessionSegments = [];
+        latestInterim = '';
+        state.voice.finalizedInSession = false;
+        clearVoiceSilenceTimer();
+        setVoiceListeningUI(true);
+        setVoiceStatus('🎙️ 正在聆听（浏览器自带识别）…停顿 2.5 秒自动结束；建议点右上角「🔑 配置 AI Key」大幅提升准确率', 'listening');
+      };
+
+      rec.onresult = (event) => {
+        clearVoiceSilenceTimer();
+        latestInterim = '';
+        const rebuiltFinals = [];
+        for (let i = 0; i < event.results.length; i++) {
+          const resObj = event.results[i];
+          if (resObj.isFinal) {
+            const alts = [];
+            for (let a = 0; a < resObj.length; a++) {
+              const t = String(resObj[a].transcript || '').trim();
+              if (t && !alts.includes(t)) alts.push(t);
+            }
+            if (alts.length > 0) rebuiltFinals.push(alts);
+          } else {
+            latestInterim += String(resObj[0].transcript || '');
+          }
+        }
+        sessionSegments = rebuiltFinals;
+        latestInterim = latestInterim.trim();
+
+        const display = [
+          sessionSegments.map((a) => a[0]).join('，'),
+          latestInterim
+        ].filter(Boolean).join(' ');
+        if (display) {
+          $('voiceScoreInput').value = display;
+        }
+
+        voiceSilenceTimer = setTimeout(() => {
+          if (state.voice.listening) {
+            try {
+              rec.stop();
+            } catch (_) {}
+          }
+        }, 2500);
+      };
+
+      rec.onerror = (event) => {
+        clearVoiceSilenceTimer();
+        setVoiceListeningUI(false);
+        const code = event.error;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setVoiceStatus('⚠️ 麦克风权限被拒绝，请在浏览器允许麦克风权限。', 'error');
+        } else if (code === 'no-speech') {
+          setVoiceStatus('⚠️ 没有检测到语音输入，请靠近麦克风重试。', 'error');
+        } else if (code === 'aborted') {
+          setVoiceStatus('已停止收音。');
         } else {
-          latestInterim += String(resObj[0].transcript || '');
+          setVoiceStatus(`⚠️ 语音识别异常（${code}），建议配置 Gemini AI Key 直接听音。`, 'error');
         }
-      }
-      sessionSegments = rebuiltFinals;
-      latestInterim = latestInterim.trim();
+      };
 
-      const display = [
-        sessionSegments.map((a) => a[0]).join('，'),
-        latestInterim
-      ].filter(Boolean).join(' ');
-      if (display) {
-        $('voiceScoreInput').value = display;
-      }
+      rec.onend = () => {
+        clearVoiceSilenceTimer();
+        const wasListening = state.voice.listening;
+        setVoiceListeningUI(false);
+        if (!wasListening) return;
 
-      // Give the user 2.5 seconds of natural pause between players before auto-stopping
-      voiceSilenceTimer = setTimeout(() => {
-        if (state.voice.listening) {
-          try {
-            rec.stop();
-          } catch (_) {}
+        const candidates = buildCombinedCandidates();
+        const fallbackText = $('voiceScoreInput').value.trim();
+        if (candidates.length > 0) {
+          handleVoiceText(candidates, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
+        } else if (fallbackText) {
+          handleVoiceText(fallbackText, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
         }
-      }, 2500);
-    };
+      };
 
-    rec.onerror = (event) => {
-      clearVoiceSilenceTimer();
-      setVoiceListeningUI(false);
-      const code = event.error;
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        setVoiceStatus('⚠️ 麦克风权限被拒绝，请在浏览器允许麦克风权限，或点右侧输入框用键盘语音输入。', 'error');
-      } else if (code === 'no-speech') {
-        setVoiceStatus('⚠️ 没有检测到语音输入，请靠近麦克风重试。', 'error');
-      } else if (code === 'aborted') {
-        setVoiceStatus('已停止收音。');
-      } else {
-        setVoiceStatus(`⚠️ 语音识别异常（${code}），可点右侧输入框配合键盘语音转文字使用。`, 'error');
-      }
-    };
+      state.voice.recognition = rec;
+    }
 
-    rec.onend = () => {
-      clearVoiceSilenceTimer();
-      const wasListening = state.voice.listening;
-      setVoiceListeningUI(false);
-      if (!wasListening) return;
-
-      const candidates = buildCombinedCandidates();
-      const fallbackText = $('voiceScoreInput').value.trim();
-      if (candidates.length > 0) {
-        handleVoiceText(candidates, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
-      } else if (fallbackText) {
-        handleVoiceText(fallbackText, { fromSpeech: true, allowMerge: Boolean(state.voice.pending) });
-      }
-    };
-
-    state.voice.recognition = rec;
+    refreshVoiceEngineUI();
+    if (isGeminiVoiceEnabled()) {
+      setVoiceStatus('✨ 已启用 Gemini AI 听音模式！点「点击录音记牌（AI）」直接说四家增减张数，说完再点一下即可自动算分。');
+    } else {
+      setVoiceStatus('提示：点右上角「🔑 配置 AI Key」填入免费 Gemini Key，即可直接 AI 听音算分，告别浏览器错别字！');
+    }
   }
 
   function toggleVoiceListening() {
+    if (state.voice.processing) return;
+
+    // Prefer Gemini AI direct audio recording when key is configured
+    if (isGeminiVoiceEnabled()) {
+      if (state.voice.listening) {
+        stopGeminiAudioRecording(false);
+      } else {
+        startGeminiAudioRecording();
+      }
+      return;
+    }
+
+    // Fallback to browser Web Speech API
     if (!state.voice.supported || !state.voice.recognition) {
-      $('voiceScoreInput').focus();
-      showToast('当前浏览器不支持网页直连麦克风，请用键盘语音输入后点解析', true);
+      $('voiceKeyPanel').classList.remove('hidden');
+      showToast('当前浏览器不支持原生识别，请配置 Gemini AI Key 启用通用录音听音', true);
       return;
     }
     if (state.voice.listening) {
@@ -1494,6 +1886,20 @@
         setVoiceListeningUI(false);
         setVoiceStatus(`⚠️ 无法启动麦克风：${err.message}`, 'error');
       }
+    }
+  }
+
+  function cancelVoiceListening() {
+    if (!state.voice.listening) return;
+    if (state.voice.mediaRecorder) {
+      stopGeminiAudioRecording(true);
+    } else if (state.voice.recognition) {
+      clearVoiceSilenceTimer();
+      setVoiceListeningUI(false);
+      try {
+        state.voice.recognition.abort();
+      } catch (_) {}
+      setVoiceStatus('已取消录音。');
     }
   }
 
@@ -2335,7 +2741,54 @@
     });
 
     // Voice scoreboard controls
+    $('voiceKeyConfigBtn').addEventListener('click', () => {
+      const panel = $('voiceKeyPanel');
+      panel.classList.toggle('hidden');
+      if (!panel.classList.contains('hidden')) {
+        $('voiceGeminiKeyInput').focus();
+      }
+    });
+
+    const saveGeminiKeyConfig = () => {
+      const key = $('voiceGeminiKeyInput').value.trim();
+      const model = $('voiceGeminiModelSelect').value || 'gemini-2.5-flash';
+      if (!key || key.length < 15) {
+        showToast('请粘贴有效的 Gemini API Key（通常以 AIza 开头）', true);
+        return;
+      }
+      state.voice.geminiKey = key;
+      state.voice.geminiModel = model;
+      try {
+        localStorage.setItem(STORAGE_KEYS.geminiApiKey, key);
+        localStorage.setItem(STORAGE_KEYS.geminiModel, model);
+      } catch (_) {}
+      $('voiceKeyPanel').classList.add('hidden');
+      refreshVoiceEngineUI();
+      setVoiceStatus(`✨ 已启用 Gemini AI 听音（${model}）！点「点击录音记牌（AI）」直接说四家增减张数即可。`);
+      showToast('Gemini AI 语音记牌已启用！');
+    };
+
+    $('saveVoiceKeyBtn').addEventListener('click', saveGeminiKeyConfig);
+    $('voiceGeminiKeyInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveGeminiKeyConfig();
+      }
+    });
+
+    $('clearVoiceKeyBtn').addEventListener('click', () => {
+      state.voice.geminiKey = '';
+      $('voiceGeminiKeyInput').value = '';
+      try {
+        localStorage.removeItem(STORAGE_KEYS.geminiApiKey);
+      } catch (_) {}
+      refreshVoiceEngineUI();
+      setVoiceStatus('已清除 Gemini Key，当前切回浏览器自带语音识别。');
+      showToast('已清除本地 Gemini Key');
+    });
+
     $('voiceScoreMicBtn').addEventListener('click', toggleVoiceListening);
+    $('voiceCancelRecBtn').addEventListener('click', cancelVoiceListening);
 
     $('voiceScoreParseBtn').addEventListener('click', () => {
       handleVoiceText($('voiceScoreInput').value, { fromSpeech: false });
