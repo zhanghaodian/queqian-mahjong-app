@@ -372,6 +372,64 @@
               <!-- 4 Compass Seat Score Cards -->
               <div class="score-seats-grid" id="scoreSeatsGrid"></div>
 
+              <!-- Voice Card/Score Recording Panel -->
+              <div class="voice-score-box" id="voiceScoreBox">
+                <div class="voice-score-head">
+                  <div class="voice-score-title-wrap">
+                    <span class="voice-score-title">🎙️ 语音记牌</span>
+                    <span class="voice-score-sub">说出每家增减张数或胡牌方式，自动算好加减</span>
+                  </div>
+                  <label class="voice-auto-toggle" title="识别成功且四家账目平衡时，无需手动确认直接入账">
+                    <input type="checkbox" id="voiceAutoCommitToggle" />
+                    <span>平衡自动记入</span>
+                  </label>
+                </div>
+
+                <div class="voice-controls-row">
+                  <button type="button" class="btn btn-voice-mic" id="voiceScoreMicBtn">
+                    <span class="voice-mic-dot" aria-hidden="true"></span>
+                    <span id="voiceScoreMicLabel">点击说话记牌</span>
+                  </button>
+                  <div class="voice-input-wrap">
+                    <input
+                      type="text"
+                      id="voiceScoreInput"
+                      placeholder="也可直接说/输入：东家加3张，南家减1张，西家减2张…"
+                      autocomplete="off"
+                    />
+                    <button type="button" class="btn btn-ghost btn-sm" id="voiceScoreParseBtn">解析</button>
+                  </div>
+                </div>
+
+                <div class="voice-status-line" id="voiceScoreStatus">
+                  支持方位（东南西北/1~4号）与当前自定义昵称，也支持说「撤销上一笔」。
+                </div>
+
+                <div class="voice-examples-row" id="voiceExampleChips">
+                  <span class="voice-examples-label">试试说：</span>
+                  <button type="button" class="voice-example-chip" data-voice-sample="东家加6张，其余三家各减2张">东加6 其余各减2</button>
+                  <button type="button" class="voice-example-chip" data-voice-sample="东家自摸3张">东家自摸3张</button>
+                  <button type="button" class="voice-example-chip" data-voice-sample="南家点炮东家4张">南点炮东4张</button>
+                  <button type="button" class="voice-example-chip" data-voice-sample="东家胡了，南家记2张，西家记3张，北家记1张">东胡 南2西3北1</button>
+                </div>
+
+                <div class="voice-preview-card hidden" id="voiceScorePreview">
+                  <div class="voice-preview-top">
+                    <span class="voice-preview-summary" id="voicePreviewSummary"></span>
+                    <span class="zero-check-pill" id="voicePreviewBalance">账目平衡 ✓</span>
+                  </div>
+                  <div class="voice-preview-pills" id="voicePreviewPills"></div>
+                  <div class="voice-preview-hint" id="voicePreviewHint">点击任意一家标签可快速切换正负号（+/-）</div>
+                  <div class="voice-preview-actions">
+                    <button type="button" class="btn btn-ghost btn-sm hidden" id="voiceAutoBalanceBtn">补齐第4家平衡</button>
+                    <div class="voice-preview-cta">
+                      <button type="button" class="btn btn-ghost btn-sm" id="voiceClearBtn">清空</button>
+                      <button type="button" class="btn btn-emerald btn-sm" id="voiceCommitBtn">确认记入这一笔</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <!-- Quick Settlement Panel -->
               <div class="settle-box">
                 <div class="settle-head">
@@ -555,6 +613,7 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+  <script src="/voiceParser.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

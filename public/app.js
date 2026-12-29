@@ -53,6 +53,16 @@
       spinning: false,
       lastResult: null,
       history: []
+    },
+
+    // Voice scoreboard state
+    voice: {
+      listening: false,
+      supported: false,
+      recognition: null,
+      autoCommit: false,
+      pending: null,
+      finalizedInSession: false
     }
   };
 
@@ -104,7 +114,8 @@
     soloHistory: 'queqian_solo_history_v1',
     nickname: 'queqian_nickname_v1',
     scoreboard: 'queqian_scoreboard_v1',
-    wheel: 'queqian_wheel_v1'
+    wheel: 'queqian_wheel_v1',
+    voiceAutoCommit: 'queqian_voice_auto_v1'
   };
 
   // ---------------- Audio (Subtle Mahjong Tile Clack) ----------------
@@ -1117,6 +1128,266 @@
     showToast('已记入账本！');
   }
 
+  // ---------------- Voice Scoreboard (Web Speech API) ----------------
+  function setVoiceStatus(message, mode = '') {
+    const el = $('voiceScoreStatus');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('listening', 'error');
+    if (mode) el.classList.add(mode);
+  }
+
+  function setVoiceListeningUI(active) {
+    state.voice.listening = active;
+    const btn = $('voiceScoreMicBtn');
+    const label = $('voiceScoreMicLabel');
+    if (btn) btn.classList.toggle('listening', active);
+    if (label) label.textContent = active ? '正在听…点击结束' : '点击说话记牌';
+  }
+
+  function clearVoicePreview() {
+    state.voice.pending = null;
+    const preview = $('voiceScorePreview');
+    if (preview) preview.classList.add('hidden');
+  }
+
+  function renderVoicePreview() {
+    const pending = state.voice.pending;
+    const previewEl = $('voiceScorePreview');
+    if (!previewEl) return;
+    if (!pending) {
+      previewEl.classList.add('hidden');
+      return;
+    }
+
+    const sb = state.scoreboard;
+    const sum = pending.deltas.reduce((a, b) => a + b, 0);
+    const zeroIndices = pending.deltas
+      .map((d, idx) => (d === 0 ? idx : -1))
+      .filter((idx) => idx !== -1);
+
+    $('voicePreviewSummary').textContent = pending.summary;
+
+    const balEl = $('voicePreviewBalance');
+    if (sum === 0) {
+      balEl.textContent = '账目平衡 ✓';
+      balEl.classList.remove('unbalanced');
+    } else {
+      balEl.textContent = `净差 ${formatSigned(sum)}`;
+      balEl.classList.add('unbalanced');
+    }
+
+    $('voicePreviewPills').innerHTML = sb.players.map((p, idx) => {
+      const d = pending.deltas[idx] || 0;
+      const cls = d > 0 ? 'pos' : (d < 0 ? 'neg' : '');
+      return `
+        <button
+          type="button"
+          class="voice-delta-pill ${cls}"
+          data-voice-flip-idx="${idx}"
+          title="点击反转 ${escapeHtml(p.name)} 的正负号"
+        >
+          <span class="voice-delta-name">${escapeHtml(p.seat)} · ${escapeHtml(p.name)}</span>
+          <span class="voice-delta-num">${formatSigned(d)}</span>
+        </button>
+      `;
+    }).join('');
+
+    const hintEl = $('voicePreviewHint');
+    if (pending.ambiguousUnsigned) {
+      hintEl.textContent = '未检测到「加/减」，默认按正数记入；点击任意一家卡片可切换为负数（-）或点下方补齐平衡。';
+    } else {
+      hintEl.textContent = '点击任意一家卡片可快速反转正负号（+/-），核对无误后点击记入。';
+    }
+
+    const autoBalBtn = $('voiceAutoBalanceBtn');
+    if (sum !== 0 && zeroIndices.length === 1) {
+      const targetIdx = zeroIndices[0];
+      const targetPlayer = sb.players[targetIdx];
+      autoBalBtn.textContent = `补齐 ${targetPlayer.name} (${formatSigned(-sum)})`;
+      autoBalBtn.dataset.balanceIdx = String(targetIdx);
+      autoBalBtn.classList.remove('hidden');
+    } else {
+      autoBalBtn.classList.add('hidden');
+    }
+
+    previewEl.classList.remove('hidden');
+  }
+
+  function commitVoicePending() {
+    const pending = state.voice.pending;
+    if (!pending) return;
+    if (pending.deltas.every((d) => d === 0)) {
+      showToast('四家变动都为 0，无需记入', true);
+      return;
+    }
+    const minDelta = Math.min(...pending.deltas);
+    const loserIdx = pending.loserForWheel !== null && pending.loserForWheel !== undefined
+      ? pending.loserForWheel
+      : (minDelta < 0 ? pending.deltas.indexOf(minDelta) : null);
+
+    applyScoreEntry([...pending.deltas], pending.summary, loserIdx);
+    clearVoicePreview();
+    $('voiceScoreInput').value = '';
+    setVoiceStatus('✅ 已记入账本！继续点击说话即可记下一笔。');
+  }
+
+  function handleVoiceText(rawText, { fromSpeech = false } = {}) {
+    const text = String(rawText || '').trim();
+    if (!text) {
+      clearVoicePreview();
+      setVoiceStatus('请先说出或输入记牌内容，例如「东家加3张，南家减3张」。', 'error');
+      return;
+    }
+
+    if (!window.QueqianVoiceParser) {
+      setVoiceStatus('语音解析模块未加载，请刷新页面重试。', 'error');
+      return;
+    }
+
+    const res = window.QueqianVoiceParser.parseVoiceScoreCommand(text, state.scoreboard.players);
+    if (res.error) {
+      clearVoicePreview();
+      setVoiceStatus(`⚠️ ${res.error}`, 'error');
+      return;
+    }
+
+    if (res.action === 'undo') {
+      clearVoicePreview();
+      if (state.scoreboard.ledger.length > 0) {
+        $('scoreUndoBtn').click();
+        $('voiceScoreInput').value = '';
+        setVoiceStatus('↩️ 已通过语音撤销上一笔记牌。');
+      } else {
+        setVoiceStatus('当前还没有可撤销的记牌记录。', 'error');
+      }
+      return;
+    }
+
+    state.voice.pending = {
+      deltas: [...res.deltas],
+      summary: res.summary,
+      loserForWheel: res.loserForWheel,
+      rawText: res.rawText,
+      ambiguousUnsigned: Boolean(res.ambiguousUnsigned)
+    };
+
+    const sum = res.deltas.reduce((a, b) => a + b, 0);
+    if (fromSpeech && state.voice.autoCommit && !res.ambiguousUnsigned && sum === 0) {
+      commitVoicePending();
+      return;
+    }
+
+    renderVoicePreview();
+    setVoiceStatus(sum === 0
+      ? '✨ 已识别并算好四家加减（账目平衡），点击「确认记入这一笔」即可入账。'
+      : `✨ 已识别加减（当前净差 ${formatSigned(sum)}），可点卡片反转正负或直接记入。`
+    );
+  }
+
+  function initVoiceScore() {
+    try {
+      state.voice.autoCommit = localStorage.getItem(STORAGE_KEYS.voiceAutoCommit) === '1';
+    } catch (_) {
+      state.voice.autoCommit = false;
+    }
+    const toggle = $('voiceAutoCommitToggle');
+    if (toggle) toggle.checked = state.voice.autoCommit;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    state.voice.supported = Boolean(SpeechRecognition);
+
+    if (!SpeechRecognition) {
+      const micBtn = $('voiceScoreMicBtn');
+      if (micBtn) {
+        micBtn.title = '当前浏览器不支持网页直连麦克风，请点击右侧输入框配合手机键盘语音输入';
+      }
+      setVoiceStatus('当前浏览器暂不支持网页直接收音，点击右侧输入框使用手机键盘「麦克风语音转文字」同样可一键解析！');
+      return;
+    }
+
+    const rec = new SpeechRecognition();
+    rec.lang = 'zh-CN';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => {
+      state.voice.finalizedInSession = false;
+      setVoiceListeningUI(true);
+      setVoiceStatus('🎙️ 正在聆听…请直接说每家加减张数（如「东家加6张，其余三家各减2张」）', 'listening');
+    };
+
+    rec.onresult = (event) => {
+      let interim = '';
+      let finalText = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalText += transcript;
+        } else {
+          interim += transcript;
+        }
+      }
+      const combined = (finalText || interim).trim();
+      if (combined) {
+        $('voiceScoreInput').value = combined;
+      }
+      if (finalText.trim()) {
+        state.voice.finalizedInSession = true;
+        handleVoiceText(finalText.trim(), { fromSpeech: true });
+      }
+    };
+
+    rec.onerror = (event) => {
+      setVoiceListeningUI(false);
+      const code = event.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setVoiceStatus('⚠️ 麦克风权限被拒绝，请在浏览器允许麦克风权限，或点右侧输入框用键盘语音输入。', 'error');
+      } else if (code === 'no-speech') {
+        setVoiceStatus('⚠️ 没有检测到语音输入，请靠近麦克风重试。', 'error');
+      } else if (code === 'aborted') {
+        setVoiceStatus('已停止收音。');
+      } else {
+        setVoiceStatus(`⚠️ 语音识别异常（${code}），可点右侧输入框配合键盘语音转文字使用。`, 'error');
+      }
+    };
+
+    rec.onend = () => {
+      const wasListening = state.voice.listening;
+      setVoiceListeningUI(false);
+      const val = $('voiceScoreInput').value.trim();
+      if (wasListening && !state.voice.finalizedInSession && val) {
+        handleVoiceText(val, { fromSpeech: true });
+      }
+    };
+
+    state.voice.recognition = rec;
+  }
+
+  function toggleVoiceListening() {
+    if (!state.voice.supported || !state.voice.recognition) {
+      $('voiceScoreInput').focus();
+      showToast('当前浏览器不支持网页直连麦克风，请用键盘语音输入后点解析', true);
+      return;
+    }
+    if (state.voice.listening) {
+      try {
+        state.voice.recognition.stop();
+      } catch (_) {
+        setVoiceListeningUI(false);
+      }
+    } else {
+      try {
+        $('voiceScoreInput').value = '';
+        state.voice.recognition.start();
+      } catch (err) {
+        setVoiceListeningUI(false);
+        setVoiceStatus(`⚠️ 无法启动麦克风：${err.message}`, 'error');
+      }
+    }
+  }
+
   // ---------------- Canvas Roulette Wheel ----------------
   function renderWheelTargets() {
     const sb = state.scoreboard;
@@ -1776,6 +2047,7 @@
       $('settleLoserSelect').value = lVal;
       updateSettlePreview();
       renderWheelTargets();
+      if (state.voice.pending) renderVoicePreview();
     });
 
     $('scoreSeatsGrid').addEventListener('click', (e) => {
@@ -1952,9 +2224,72 @@
       saveWheel();
       renderWheelUI();
     });
+
+    // Voice scoreboard controls
+    $('voiceScoreMicBtn').addEventListener('click', toggleVoiceListening);
+
+    $('voiceScoreParseBtn').addEventListener('click', () => {
+      handleVoiceText($('voiceScoreInput').value, { fromSpeech: false });
+    });
+
+    $('voiceScoreInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleVoiceText($('voiceScoreInput').value, { fromSpeech: false });
+      }
+    });
+
+    $('voiceAutoCommitToggle').addEventListener('change', (e) => {
+      state.voice.autoCommit = Boolean(e.target.checked);
+      try {
+        localStorage.setItem(STORAGE_KEYS.voiceAutoCommit, state.voice.autoCommit ? '1' : '0');
+      } catch (_) {}
+      showToast(state.voice.autoCommit
+        ? '已开启：语音识别且账目平衡时自动记入'
+        : '已切换为手动确认后再记入');
+    });
+
+    $('voiceExampleChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-voice-sample]');
+      if (!chip) return;
+      const sample = chip.dataset.voiceSample;
+      $('voiceScoreInput').value = sample;
+      handleVoiceText(sample, { fromSpeech: false });
+    });
+
+    $('voicePreviewPills').addEventListener('click', (e) => {
+      const pill = e.target.closest('[data-voice-flip-idx]');
+      if (!pill || !state.voice.pending) return;
+      const idx = Number(pill.dataset.voiceFlipIdx);
+      const cur = state.voice.pending.deltas[idx] || 0;
+      if (cur !== 0) {
+        state.voice.pending.deltas[idx] = -cur;
+        state.voice.pending.ambiguousUnsigned = false;
+        renderVoicePreview();
+      }
+    });
+
+    $('voiceAutoBalanceBtn').addEventListener('click', () => {
+      if (!state.voice.pending) return;
+      const idx = Number($('voiceAutoBalanceBtn').dataset.balanceIdx);
+      if (Number.isNaN(idx) || idx < 0 || idx > 3) return;
+      const sum = state.voice.pending.deltas.reduce((a, b) => a + b, 0);
+      state.voice.pending.deltas[idx] = -sum;
+      state.voice.pending.ambiguousUnsigned = false;
+      renderVoicePreview();
+    });
+
+    $('voiceCommitBtn').addEventListener('click', commitVoicePending);
+
+    $('voiceClearBtn').addEventListener('click', () => {
+      $('voiceScoreInput').value = '';
+      clearVoicePreview();
+      setVoiceStatus('已清空，点击「点击说话记牌」重新语音记分。');
+    });
   }
 
   // ---------------- Boot ----------------
+  initVoiceScore();
   bindEvents();
   loadInitialData().catch((err) => {
     showToast(`初始化失败：${err.message}`, true);
