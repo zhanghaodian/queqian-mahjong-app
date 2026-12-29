@@ -2,8 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>雀签 · 麻将整活纸条局</title>
+  <meta name="description" content="麻将随机规则抽签、多人扫码联机房、AI 语音记分板与喝水惩罚转盘" />
+  <meta name="theme-color" content="#14382C" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="雀签麻将" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -34,6 +43,9 @@
       </nav>
 
       <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm pwa-install-btn hidden" id="pwaInstallBtn" title="添加到手机桌面，像独立 App 一样全屏打开并支持 AI 语音记牌">
+          📲 添加到桌面
+        </button>
         <button class="icon-btn" id="soundToggleBtn" title="开关搓麻音效" aria-label="开关音效">
           🔊
         </button>

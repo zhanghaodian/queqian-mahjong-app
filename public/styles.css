@@ -50,7 +50,7 @@ html, body {
 .app-shell {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 16px 16px 48px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(48px + env(safe-area-inset-bottom));
 }
 
 /* ---------------- Top Header ---------------- */
@@ -162,6 +162,21 @@ html, body {
   height: 7px;
   border-radius: 50%;
   background: var(--crimson);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pwa-install-btn {
+  white-space: nowrap;
+  font-size: 12px !important;
+  padding: 6px 10px !important;
+  border-color: rgba(27, 107, 79, 0.35) !important;
+  color: var(--felt-deep) !important;
+  background: #edf7f2 !important;
 }
 
 .icon-btn {

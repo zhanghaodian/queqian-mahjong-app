@@ -2960,7 +2960,65 @@
     });
   }
 
+  // ---------------- PWA Registration & Install Prompt ----------------
+  function initPwa() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Ignore SW registration failures in restricted WebViews
+      });
+    }
+
+    const installBtn = $('pwaInstallBtn');
+    if (!installBtn) return;
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches
+      || window.navigator.standalone === true;
+    if (isStandalone) {
+      installBtn.classList.add('hidden');
+      return;
+    }
+
+    let deferredPrompt = null;
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isWeChat = /MicroMessenger/i.test(ua);
+
+    if (isIOS && !isWeChat) {
+      installBtn.classList.remove('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.classList.remove('hidden');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredPrompt = null;
+      installBtn.classList.add('hidden');
+      showToast('🎉 已将「雀签麻将」添加到桌面！');
+    });
+
+    installBtn.addEventListener('click', async () => {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        try {
+          const choice = await deferredPrompt.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            installBtn.classList.add('hidden');
+          }
+        } catch (_) {}
+        deferredPrompt = null;
+      } else if (isIOS) {
+        showToast('请点 Safari 底部分享图标 ⬆️ → 选择「添加到主屏幕」即可像独立 App 一样全屏打开！');
+      } else {
+        showToast('请点浏览器右上角菜单 → 选择「添加到主屏幕 / 安装应用」');
+      }
+    });
+  }
+
   // ---------------- Boot ----------------
+  initPwa();
   initVoiceScore();
   bindEvents();
   loadInitialData().catch((err) => {
