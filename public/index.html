@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>雀签 · 麻将整活纸条局</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-tile" aria-hidden="true">發</div>
+        <div class="brand-copy">
+          <h1>雀签 <span class="brand-sub">麻将随机规则纸条</span></h1>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="功能切换">
+        <button class="nav-tab active" data-tab="solo" role="tab" aria-selected="true">
+          单机抽签
+        </button>
+        <button class="nav-tab" data-tab="room" role="tab" aria-selected="false">
+          多人扫码房
+          <span class="tab-dot hidden" id="roomActiveDot"></span>
+        </button>
+        <button class="nav-tab" data-tab="library" role="tab" aria-selected="false">
+          规则库 <span class="tab-count" id="libraryCountBadge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="tools" role="tab" aria-selected="false">
+          记分 &amp; 转盘
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="soundToggleBtn" title="开关搓麻音效" aria-label="开关音效">
+          🔊
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- ==================== TAB 1: 单机抽签 ==================== -->
+      <section class="tab-panel active" id="panel-solo" role="tabpanel">
+        <!-- Pack Filter & Cylinder Bar -->
+        <div class="control-strip">
+          <div class="pack-pills" id="soloPackPills" aria-label="选择启用的规则包"></div>
+          <div class="cylinder-meta">
+            <span class="cylinder-badge" id="soloCylinderBadge">签筒余签 0 / 0</span>
+            <button class="btn btn-ghost btn-sm" id="soloReshuffleBtn">洗签重置</button>
+          </div>
+        </div>
+
+        <!-- Mode Switch + Draw Table -->
+        <div class="felt-stage">
+          <div class="stage-header">
+            <div class="segmented" role="group" aria-label="单机抽签模式">
+              <button class="seg-btn active" data-solo-mode="single">单张轮抽</button>
+              <button class="seg-btn" data-solo-mode="four">一桌四家发签</button>
+            </div>
+            <div class="stage-hint" id="soloStageHint">
+              每把随机抽 1 张不重复规则，抽完自动洗签
+            </div>
+          </div>
+
+          <!-- Single Slip View -->
+          <div id="soloSingleView" class="single-view">
+            <div class="slip-stage" id="soloSlipStage">
+              <div class="slip-empty">
+                <div class="empty-tiles" aria-hidden="true">
+                  <span class="mini-tile">中</span>
+                  <span class="mini-tile">發</span>
+                  <span class="mini-tile">白</span>
+                </div>
+                <p class="empty-title">签筒已就绪，点击下方摇出一张本局纸条</p>
+                <p class="empty-desc">已内置你照片里的全部 29 条原版纸条 + 小红书高能整活扩充包</p>
+              </div>
+            </div>
+
+            <div class="stage-cta-row">
+              <button class="btn btn-primary btn-lg" id="soloDrawOneBtn">
+                <span class="btn-tile-icon">🀄</span> 摇签抽一张本局规则
+              </button>
+              <button class="btn btn-outline hidden" id="soloToggleCoverBtn">盖住防偷看</button>
+              <button class="btn btn-outline hidden" id="soloCopyBtn">复制规则</button>
+            </div>
+          </div>
+
+          <!-- Four-Seat Pass-and-Play View -->
+          <div id="soloFourView" class="four-view hidden">
+            <div class="four-grid" id="soloFourGrid"></div>
+            <div class="stage-cta-row">
+              <button class="btn btn-primary btn-lg" id="soloDealFourBtn">
+                <span class="btn-tile-icon">🀄</span> 一键给东/南/西/北各发一张
+              </button>
+              <button class="btn btn-outline hidden" id="soloCoverAllBtn">全部盖上防偷看</button>
+              <button class="btn btn-outline hidden" id="soloRevealAllBtn">全桌同时亮牌</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Solo History -->
+        <div class="card history-card">
+          <div class="card-head">
+            <h2>本晚已抽记录 <span class="muted-count" id="soloHistoryCount">0 条</span></h2>
+            <button class="btn btn-ghost btn-sm" id="soloClearHistoryBtn">清空记录</button>
+          </div>
+          <div class="history-list" id="soloHistoryList">
+            <div class="empty-inline">还没有抽签记录，快开第一局吧！</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: 多人扫码房 ==================== -->
+      <section class="tab-panel" id="panel-room" role="tabpanel">
+        <!-- Lobby (not yet in a room) -->
+        <div id="roomLobbyView" class="lobby-grid">
+          <div class="card lobby-card">
+            <div class="card-eyebrow">HOST · 开一桌</div>
+            <h2>我是房主，创建新牌桌</h2>
+            <p class="card-desc">
+              生成专属 4 位房间号与二维码，牌友微信/浏览器扫码入座，每人手机只看自己的私密纸条。
+            </p>
+            <form id="createRoomForm" class="stack-form">
+              <label class="field">
+                <span>你的昵称（默认坐东家）</span>
+                <input type="text" id="hostNickname" maxlength="14" placeholder="例如：雀神阿张" required />
+              </label>
+              <div class="field">
+                <span>本桌启用的规则包</span>
+                <div class="pack-checkboxes" id="createRoomPacks"></div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">创建牌桌并生成二维码</button>
+            </form>
+          </div>
+
+          <div class="card lobby-card">
+            <div class="card-eyebrow">PLAYER · 进房间</div>
+            <h2>我是牌友，加入牌桌</h2>
+            <p class="card-desc">
+              输入房主屏幕上的 4 位房间号，或直接用手机扫描房主二维码秒速上桌。
+            </p>
+            <form id="joinRoomForm" class="stack-form">
+              <label class="field">
+                <span>4 位房间号</span>
+                <input
+                  type="text"
+                  id="joinRoomCode"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="例如：8826"
+                  required
+                />
+              </label>
+              <label class="field">
+                <span>你的昵称</span>
+                <input type="text" id="playerNickname" maxlength="14" placeholder="例如：杠上开花王" required />
+              </label>
+              <button type="submit" class="btn btn-emerald btn-block">立即入座</button>
+            </form>
+            <div class="lobby-tip">
+              💡 <strong>本地测试小贴士：</strong>如果正在电脑本地体验，可以新开一个浏览器窗口模拟第 2/3/4 位牌友，或用手机连同一 Wi-Fi 扫描房主二维码直接联机！
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Live Room -->
+        <div id="roomActiveView" class="room-active hidden">
+          <!-- Global Override Alert Banner -->
+          <div id="roomGlobalBanner" class="global-banner hidden">
+            <div class="global-banner-head">
+              <span class="stamp-badge stamp-crimson">⚡ 全场霸王条已生效</span>
+              <span id="roomGlobalBy" class="global-by"></span>
+            </div>
+            <p id="roomGlobalText" class="global-text"></p>
+            <p class="global-sub">本局所有玩家原本抽到的个人纸条全部作废，全员严格执行上方规则！</p>
+          </div>
+
+          <!-- Room Top Info Bar -->
+          <div class="room-bar">
+            <div class="room-bar-left">
+              <span class="room-code-pill">房间号 <strong id="activeRoomCode">----</strong></span>
+              <span class="round-pill" id="activeRoomRound">等待开局</span>
+              <span class="cylinder-badge" id="activeRoomCylinder">余签 0 / 0</span>
+              <span class="live-dot" id="sseStatusBadge">● 实时同步中</span>
+            </div>
+            <div class="room-bar-right">
+              <button class="btn btn-emerald btn-sm" id="openQrModalBtn">扫码邀请牌友</button>
+              <button class="btn btn-ghost btn-sm" id="leaveRoomBtn">退出房间</button>
+            </div>
+          </div>
+
+          <div class="room-layout">
+            <!-- Left / Main: My Secret Slip + Host Controls -->
+            <div class="room-main">
+              <div class="felt-stage room-felt">
+                <div class="stage-header">
+                  <div class="my-seat-tag">
+                    我的座位：<strong id="mySeatLabel">东</strong> · <span id="myNameLabel">我</span>
+                  </div>
+                  <button class="btn btn-felt-ghost btn-sm hidden" id="roomPrivacyToggleBtn">
+                    盖住防偷看
+                  </button>
+                </div>
+
+                <div id="mySlipContainer" class="slip-stage"></div>
+
+                <div class="stage-cta-row" id="mySlipActions"></div>
+              </div>
+
+              <!-- Host Control Strip -->
+              <div class="card host-panel hidden" id="hostControlPanel">
+                <div class="host-panel-top">
+                  <div>
+                    <h3>房主发牌台</h3>
+                    <p class="muted-small">每按一次开启新一局，自动为全桌每位玩家分发不重复的私密纸条</p>
+                  </div>
+                  <div class="host-btn-group">
+                    <button class="btn btn-primary" id="hostDealBtn">🀄 开启第 1 局 · 发纸条</button>
+                    <button class="btn btn-outline btn-sm" id="hostReshuffleBtn">洗签重置</button>
+                  </div>
+                </div>
+                <div class="host-packs-row">
+                  <span class="muted-small">本桌规则包：</span>
+                  <div class="pack-pills" id="hostRoomPackPills"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Seats & Activity Feed -->
+            <aside class="room-side">
+              <div class="card">
+                <div class="card-head">
+                  <h3>牌桌座位 <span class="muted-count" id="roomPlayerCount">0 人</span></h3>
+                </div>
+                <div class="seat-list" id="roomSeatList"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>牌局动态</h3>
+                </div>
+                <div class="log-list" id="roomLogList"></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: 规则库管理 ==================== -->
+      <section class="tab-panel" id="panel-library" role="tabpanel">
+        <!-- Pack Overview Switches -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>规则包总控</h2>
+              <p class="muted-small">一键开启或关闭整个规则包，下方也可精确到每一条规则</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="resetDefaultsBtn">恢复默认开关</button>
+          </div>
+          <div class="pack-cards-grid" id="libraryPackCards"></div>
+        </div>
+
+        <!-- Add / Batch Import Card -->
+        <div class="card">
+          <div class="card-head">
+            <h2>新增或批量导入纸条</h2>
+            <div class="segmented segmented-sm">
+              <button class="seg-btn active" data-add-mode="single">单条添加</button>
+              <button class="seg-btn" data-add-mode="batch">批量粘贴导入</button>
+            </div>
+          </div>
+
+          <form id="addSingleRuleForm" class="add-rule-form">
+            <div class="form-row">
+              <label class="field flex-2">
+                <span>规则内容</span>
+                <input
+                  type="text"
+                  id="newRuleText"
+                  placeholder="例如：本局摸到发财必须大喊一声发财了，否则做 3 个蹲起"
+                  required
+                />
+              </label>
+              <label class="field flex-1">
+                <span>规则分类</span>
+                <select id="newRuleCategory">
+                  <option value="limit">禁牌/限制</option>
+                  <option value="reveal">明牌/换牌</option>
+                  <option value="action" selected>动作/整活</option>
+                  <option value="win_special">奇葩胡法</option>
+                  <option value="global">全场霸王条（全员作废）</option>
+                  <option value="lucky">欧皇/幸运卡</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row align-end">
+              <label class="field flex-2">
+                <span>补充说明（可选）</span>
+                <input type="text" id="newRuleTip" placeholder="例如：适合熟人聚会，大家一起笑场" />
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="newRuleIsGlobal" />
+                <span>设为「全场霸王条」（可拍桌作废他人纸条）</span>
+              </label>
+              <button type="submit" class="btn btn-emerald">添加到规则库</button>
+            </div>
+          </form>
+
+          <form id="addBatchRuleForm" class="add-rule-form hidden">
+            <label class="field">
+              <span>直接从 Word / 备忘录 / 小红书粘贴多条规则（每行一条，自动识别序号与“纸条作废”）</span>
+              <textarea
+                id="batchRuleText"
+                rows="5"
+                placeholder="1. 本局摸到八万必须夸对家一句&#10;2. 本局牌里有发财不能胡牌&#10;3. 本局所有玩家纸条作废，以此条为准：每次碰牌全员举手"
+                required
+              ></textarea>
+            </label>
+            <div class="form-row align-end">
+              <label class="field flex-1">
+                <span>默认归类</span>
+                <select id="batchRuleCategory">
+                  <option value="action">动作/整活</option>
+                  <option value="limit">禁牌/限制</option>
+                  <option value="reveal">明牌/换牌</option>
+                  <option value="win_special">奇葩胡法</option>
+                  <option value="global">全场霸王条</option>
+                  <option value="lucky">欧皇/幸运卡</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-emerald">一键批量导入</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Rules Table / List -->
+        <div class="card">
+          <div class="library-toolbar">
+            <input type="search" id="ruleSearchInput" class="search-input" placeholder="搜索规则关键词（如：红中、蹲起、手机号、鸡叫…）" />
+            <select id="rulePackFilter" class="filter-select">
+              <option value="all">全部规则包</option>
+            </select>
+            <select id="ruleCategoryFilter" class="filter-select">
+              <option value="all">全部分类</option>
+            </select>
+          </div>
+          <div class="rule-list" id="libraryRuleList"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: 记分板 & 喝水惩罚转盘 ==================== -->
+      <section class="tab-panel" id="panel-tools" role="tabpanel">
+        <div class="tools-grid">
+          <!-- LEFT: Mahjong Table Scoreboard -->
+          <div class="tools-col">
+            <div class="card scoreboard-card">
+              <div class="card-head">
+                <div>
+                  <h2>麻将桌记分板 <span class="muted-count" id="scoreRoundBadge">已记 0 笔</span></h2>
+                  <p class="muted-small">点按姓名可改名，自动零和校验；点炮后可一键送去转盘！</p>
+                </div>
+                <div class="score-head-actions">
+                  <button class="btn btn-ghost btn-sm hidden" id="syncRoomNamesBtn">同步房间昵称</button>
+                  <button class="btn btn-ghost btn-sm" id="scoreUndoBtn" disabled>撤销上一笔</button>
+                  <button class="btn btn-danger-ghost btn-sm" id="scoreResetBtn">清零重计</button>
+                </div>
+              </div>
+
+              <!-- 4 Compass Seat Score Cards -->
+              <div class="score-seats-grid" id="scoreSeatsGrid"></div>
+
+              <!-- Quick Settlement Panel -->
+              <div class="settle-box">
+                <div class="settle-head">
+                  <div class="segmented segmented-sm" role="group" aria-label="结算类型">
+                    <button class="seg-btn active" data-settle-type="zimo">自摸</button>
+                    <button class="seg-btn" data-settle-type="dianpao">点炮</button>
+                    <button class="seg-btn" data-settle-type="gang">杠牌</button>
+                    <button class="seg-btn" data-settle-type="custom">自由调分</button>
+                  </div>
+                  <span class="zero-check-pill" id="scoreZeroCheck">账目平衡 ✓</span>
+                </div>
+
+                <!-- Standard Settlement Form (自摸 / 点炮 / 杠牌) -->
+                <div id="settleStandardForm" class="settle-form">
+                  <div class="settle-row">
+                    <label class="field flex-1">
+                      <span id="settleWinnerLabel">赢家（胡牌）</span>
+                      <select id="settleWinnerSelect"></select>
+                    </label>
+                    <label class="field flex-1 hidden" id="settleLoserField">
+                      <span id="settleLoserLabel">点炮者（付分）</span>
+                      <select id="settleLoserSelect"></select>
+                    </label>
+                    <label class="field flex-1 hidden" id="settleGangModeField">
+                      <span>杠牌方式</span>
+                      <select id="settleGangMode">
+                        <option value="an">暗杠（其余三家各付）</option>
+                        <option value="ming">明杠（点杠者单付）</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="settle-row align-end">
+                    <div class="field flex-2">
+                      <span id="settlePointsLabel">每家付分</span>
+                      <div class="points-input-row">
+                        <input type="number" id="settlePointsInput" min="1" max="9999" value="2" />
+                        <div class="quick-chips" id="quickPointChips">
+                          <button type="button" class="chip-btn" data-pts="1">1</button>
+                          <button type="button" class="chip-btn active" data-pts="2">2</button>
+                          <button type="button" class="chip-btn" data-pts="4">4</button>
+                          <button type="button" class="chip-btn" data-pts="8">8</button>
+                          <button type="button" class="chip-btn" data-pts="16">16</button>
+                        </div>
+                      </div>
+                    </div>
+                    <label class="field flex-1">
+                      <span>牌型/备注（可选）</span>
+                      <input type="text" id="settleNoteInput" maxlength="18" placeholder="如：清一色 / 手机号胡" />
+                    </label>
+                  </div>
+
+                  <div class="settle-preview-row">
+                    <span class="settle-preview-text" id="settlePreviewText"></span>
+                    <button type="button" class="btn btn-emerald" id="commitScoreBtn">记入这一笔</button>
+                  </div>
+                </div>
+
+                <!-- Custom Delta Settlement Form -->
+                <div id="settleCustomForm" class="settle-form hidden">
+                  <div class="custom-delta-grid" id="customDeltaGrid"></div>
+                  <div class="settle-preview-row">
+                    <input type="text" id="customDeltaNote" class="flex-1" maxlength="20" placeholder="备注，如：纸条违规罚分 / 炸胡赔三家" />
+                    <button type="button" class="btn btn-emerald" id="commitCustomScoreBtn">记入调分</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Quick Link to Penalty Wheel after Dianpao / Penalty -->
+              <div class="loser-shortcut hidden" id="loserWheelShortcut">
+                <span id="loserWheelText"></span>
+                <button type="button" class="btn btn-primary btn-sm" id="sendLoserToWheelBtn">🎯 立刻给他转一轮</button>
+              </div>
+
+              <!-- Ledger History -->
+              <div class="ledger-wrap">
+                <div class="ledger-head">
+                  <h3>对局流水</h3>
+                  <span class="muted-small" id="ledgerSummaryText">暂未记分</span>
+                </div>
+                <div class="history-list ledger-list" id="scoreLedgerList">
+                  <div class="empty-inline">开胡后在上方点一下，就能自动算好四家总分！</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT: Drinking & Penalty Roulette Wheel -->
+          <div class="tools-col">
+            <div class="felt-stage wheel-stage">
+              <div class="stage-header">
+                <div>
+                  <h2 class="wheel-title">喝水 · 惩罚大转盘</h2>
+                  <p class="stage-hint">输家、点炮或触发纸条惩罚时转一把！</p>
+                </div>
+                <div class="wheel-presets" id="wheelPresetTabs" role="group" aria-label="转盘主题">
+                  <button class="seg-btn active" data-wheel-preset="water">🥤 喝水养生</button>
+                  <button class="seg-btn" data-wheel-preset="drink">🍺 微醺聚会</button>
+                  <button class="seg-btn" data-wheel-preset="dare">🎭 整活冒险</button>
+                </div>
+              </div>
+
+              <!-- Target Player Selector -->
+              <div class="wheel-target-bar">
+                <span class="wheel-target-label">本轮受罚对象：</span>
+                <div class="wheel-target-pills" id="wheelTargetPills"></div>
+              </div>
+
+              <!-- Canvas Wheel Assembly -->
+              <div class="wheel-assembly">
+                <div class="wheel-pointer" id="wheelPointer" aria-hidden="true">▼</div>
+                <div class="wheel-rim">
+                  <canvas id="penaltyWheelCanvas" width="340" height="340" aria-label="惩罚转盘"></canvas>
+                  <button type="button" class="wheel-hub-btn" id="wheelHubBtn" title="点击开始转动">转</button>
+                </div>
+              </div>
+
+              <!-- Result Banner -->
+              <div class="wheel-result-box" id="wheelResultBox">
+                <div class="wheel-result-placeholder">点击转盘中心「转」或下方按钮，看看谁中招！</div>
+              </div>
+
+              <div class="stage-cta-row">
+                <button type="button" class="btn btn-primary btn-lg" id="spinWheelBtn">
+                  🎡 开始转动转盘！
+                </button>
+                <button type="button" class="btn btn-felt-ghost" id="toggleWheelEditorBtn">
+                  自定义转盘选项
+                </button>
+              </div>
+            </div>
+
+            <!-- Custom Wheel Editor (Collapsible) -->
+            <div class="card hidden" id="wheelEditorCard">
+              <div class="card-head">
+                <h3>自定义当前转盘扇区 <span class="muted-count" id="wheelSliceCount">0 项</span></h3>
+                <button type="button" class="btn btn-ghost btn-sm" id="resetWheelPresetBtn">恢复预设</button>
+              </div>
+              <form id="addWheelItemForm" class="wheel-add-form">
+                <input type="text" id="newWheelItemInput" maxlength="20" placeholder="输入新的惩罚/福利项，如：给上家捏肩 10 秒" required />
+                <button type="submit" class="btn btn-emerald btn-sm">添加</button>
+              </form>
+              <div class="wheel-items-chips" id="wheelItemsList"></div>
+            </div>
+
+            <!-- Wheel History -->
+            <div class="card">
+              <div class="card-head">
+                <h3>转盘战绩 <span class="muted-count" id="wheelHistoryCount">0 次</span></h3>
+                <button type="button" class="btn btn-ghost btn-sm" id="clearWheelHistoryBtn">清空</button>
+              </div>
+              <div class="history-list wheel-history-list" id="wheelHistoryList">
+                <div class="empty-inline">还没转过，先来一发试试手气！</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- QR Invite Modal -->
+  <div class="modal-backdrop hidden" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="qrModalTitle">扫码加入牌桌</h3>
+        <button class="icon-btn" id="closeQrModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="qr-box">
+        <img id="qrCodeImg" alt="房间邀请二维码" width="200" height="200" />
+      </div>
+      <div class="qr-room-code">房间号：<strong id="qrRoomCodeText">----</strong></div>
+      <div class="qr-link-row">
+        <input type="text" id="qrShareUrlInput" readonly />
+        <button class="btn btn-emerald btn-sm" id="copyQrLinkBtn">复制链接</button>
+      </div>
+      <p class="qr-note" id="qrNetworkHint"></p>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

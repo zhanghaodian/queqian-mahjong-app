@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+data/state.json
+firebase-applet-config.json
+.next/
+coverage/

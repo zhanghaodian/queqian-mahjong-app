@@ -1,0 +1,138 @@
+{
+  "entities": {
+    "CustomRule": {
+      "title": "CustomRule",
+      "description": "User-created or batch-imported custom mahjong rule slip",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique rule identifier",
+          "maxLength": 64
+        },
+        "pack": {
+          "type": "string",
+          "description": "Rule pack identifier (custom)",
+          "maxLength": 32
+        },
+        "category": {
+          "type": "string",
+          "description": "Rule category key",
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string",
+          "description": "Rule description text",
+          "maxLength": 500
+        },
+        "tip": {
+          "type": "string",
+          "description": "Optional helper tip for players",
+          "maxLength": 500
+        },
+        "isGlobal": {
+          "type": "boolean",
+          "description": "Whether this rule overrides all players' slips when triggered"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether this rule is currently active in the draw pool"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "pack", "category", "text", "tip", "isGlobal", "enabled", "createdAt"]
+    },
+    "RuleOverrides": {
+      "title": "RuleOverrides",
+      "description": "Overrides for built-in default rule slips (enabled state, edits, soft deletes)",
+      "type": "object",
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "description": "Map of built-in rule ID to override fields"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["overrides", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Multiplayer QR-code mahjong rule draw room",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "4- or 5-digit room code",
+          "pattern": "^[0-9]{4,5}$"
+        },
+        "hostId": {
+          "type": "string",
+          "description": "Player ID of the room host",
+          "maxLength": 64
+        },
+        "round": {
+          "type": "integer",
+          "description": "Current round number"
+        },
+        "activePacks": {
+          "type": "array",
+          "description": "Enabled rule pack IDs for this room"
+        },
+        "usedRuleIds": {
+          "type": "array",
+          "description": "Rule IDs already drawn in the current shuffle cycle"
+        },
+        "globalEvent": {
+          "type": "object",
+          "description": "Active global override rule event or null"
+        },
+        "players": {
+          "type": "array",
+          "description": "Seated players and their secret/revealed rules"
+        },
+        "logs": {
+          "type": "array",
+          "description": "Recent room activity log entries"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last activity timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["code", "hostId", "round", "activePacks", "usedRuleIds", "players", "logs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/custom_rules/{ruleId}": {
+      "schema": "CustomRule",
+      "description": "Server-managed custom mahjong rule slips"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "RuleOverrides",
+      "description": "Server-managed built-in rule overrides"
+    },
+    "/rooms/{roomCode}": {
+      "schema": "Room",
+      "description": "Server-managed multiplayer rooms and secret rule assignments"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "mahjong-rule-draw",
+  "version": "1.0.0",
+  "description": "雀签 · 麻将整活纸条随机抽签网站（支持单机轮抽与多人扫码联机）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4"
+  }
+}

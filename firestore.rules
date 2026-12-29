@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Assumed Data Model (Server-Only Backend via @google-cloud/firestore on Cloud Run):
+// - Collection custom_rules (ID: custom-<hex>) -> fields:
+//   id: string (required, size <= 64), pack: string ('custom', size <= 32),
+//   category: string (required, size <= 32), text: string (required, size <= 500),
+//   tip: string (required, size <= 500), isGlobal: bool (required),
+//   enabled: bool (required), createdAt: string (required, ISO-8601, size <= 64),
+//   updatedAt: string (optional, ISO-8601, size <= 64)
+// - Collection app_settings (ID: rule_overrides) -> fields:
+//   overrides: map (required, built-in rule overrides),
+//   updatedAt: string (required, ISO-8601, size <= 64)
+// - Collection rooms (ID: 4-5 digit room code) -> fields:
+//   code: string (required, ^[0-9]{4,5}$), hostId: string (required, size <= 64),
+//   round: number (required, >= 0), activePacks: list<string> (required),
+//   usedRuleIds: list<string> (required), globalEvent: map|null (optional),
+//   players: list<map> (required, contains secret per-player currentRule),
+//   logs: list<map> (required), createdAt: string (required, size <= 64),
+//   updatedAt: string (required, size <= 64)
+//
+// Access Matrix (All Firestore access is strictly server-side via Express + @google-cloud/firestore):
+// - Collection custom_rules -> get/list/create/update/delete: server only (direct client access denied)
+// - Collection app_settings -> get/list/create/update/delete: server only (direct client access denied)
+// - Collection rooms -> get/list/create/update/delete: server only (direct client access denied; server enforces per-player card secrecy)
+// - All other paths -> denied by default
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /custom_rules/{ruleId} {
+      allow read, write: if false;
+    }
+
+    match /app_settings/{settingId} {
+      allow read, write: if false;
+    }
+
+    match /rooms/{roomCode} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
