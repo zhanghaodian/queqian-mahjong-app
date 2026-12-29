@@ -1684,6 +1684,26 @@ input:focus, select:focus, textarea:focus {
   text-decoration: underline;
 }
 
+.wechat-voice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fff8e6;
+  border: 1px solid #ecc97a;
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6b4809;
+}
+
+.wechat-banner-text {
+  flex: 1;
+  min-width: 200px;
+}
+
 .voice-auto-toggle {
   display: inline-flex;
   align-items: center;

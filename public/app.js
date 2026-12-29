@@ -1169,16 +1169,36 @@
     return Boolean(state.voice.geminiKey && state.voice.geminiKey.trim().length > 10);
   }
 
+  function isWeChatBrowser() {
+    return /MicroMessenger/i.test(navigator.userAgent || '');
+  }
+
   function refreshVoiceEngineUI() {
     const badge = $('voiceEngineBadge');
     const keyBtn = $('voiceKeyConfigBtn');
+    const parseBtn = $('voiceScoreParseBtn');
+    const wxBanner = $('wechatVoiceBanner');
     const aiOn = isGeminiVoiceEnabled();
+    const inWeChat = isWeChatBrowser();
+
+    if (wxBanner) {
+      wxBanner.classList.toggle('hidden', !inWeChat);
+    }
     if (badge) {
-      badge.textContent = aiOn ? `✨ Gemini AI（${state.voice.geminiModel}）` : '浏览器识别（建议配 AI Key）';
+      if (aiOn) {
+        badge.textContent = inWeChat
+          ? `✨ 微信键盘语音 + Gemini AI`
+          : `✨ Gemini AI（${state.voice.geminiModel}）`;
+      } else {
+        badge.textContent = inWeChat ? '微信键盘语音模式' : '浏览器识别（建议配 AI Key）';
+      }
       badge.classList.toggle('ai', aiOn);
     }
     if (keyBtn) {
       keyBtn.textContent = aiOn ? '🔑 已配 AI Key' : '🔑 配置 AI Key';
+    }
+    if (parseBtn) {
+      parseBtn.textContent = aiOn ? '✨ AI解析' : '解析';
     }
     refreshVoiceMicButtonLabel();
   }
@@ -1193,6 +1213,8 @@
     const label = $('voiceScoreMicLabel');
     const cancelBtn = $('voiceCancelRecBtn');
     if (!label) return;
+
+    const inWeChat = isWeChatBrowser();
 
     if (btn) {
       btn.disabled = state.voice.processing;
@@ -1212,6 +1234,8 @@
       } else {
         label.textContent = '正在听…说完了点这里';
       }
+    } else if (inWeChat) {
+      label.textContent = state.voice.pending ? '键盘语音录下一家' : '点此用键盘语音记牌';
     } else if (state.voice.pending) {
       label.textContent = isGeminiVoiceEnabled() ? '继续录下一家（AI）' : '继续说下一家';
     } else {
@@ -1680,7 +1704,7 @@
     }
   }
 
-  async function handleVoiceText(rawTextOrCandidates, { fromSpeech = false, allowMerge = false } = {}) {
+  async function handleVoiceText(rawTextOrCandidates, { fromSpeech = false, allowMerge = false, preferAI = false } = {}) {
     const candidates = Array.isArray(rawTextOrCandidates)
       ? rawTextOrCandidates.map((s) => String(s || '').trim()).filter(Boolean)
       : [String(rawTextOrCandidates || '').trim()].filter(Boolean);
@@ -1700,10 +1724,11 @@
       ? window.QueqianVoiceParser.parseBestAlternative(candidates, state.scoreboard.players)
       : window.QueqianVoiceParser.parseVoiceScoreCommand(candidates[0], state.scoreboard.players);
 
-    // If local parser failed or saw ambiguous signs and Gemini Key is configured, let Gemini rescue the messy text!
-    if ((localRes.error || localRes.ambiguousUnsigned) && isGeminiVoiceEnabled()) {
+    // When Gemini Key is configured: use Gemini directly if preferAI is requested (e.g. WeChat keyboard dictation)
+    // or if local parser errored / saw ambiguous signs.
+    if (isGeminiVoiceEnabled() && (preferAI || localRes.error || localRes.ambiguousUnsigned)) {
       setVoiceProcessingUI(true);
-      setVoiceStatus('⏳ 正在用 Gemini AI 纠偏理解这句话…');
+      setVoiceStatus('⏳ 正在用 Gemini AI 智能理解并算分…');
       try {
         const aiRes = await callGeminiVoiceScore({ rawText: candidates[0] });
         applyParsedVoiceResult(aiRes, { fromSpeech, allowMerge });
@@ -1850,7 +1875,11 @@
     }
 
     refreshVoiceEngineUI();
-    if (isGeminiVoiceEnabled()) {
+    if (isWeChatBrowser()) {
+      setVoiceStatus(isGeminiVoiceEnabled()
+        ? '✨ 微信模式已就绪：点击输入框并按手机键盘 🎙️ 麦克风键直接说话，说完停顿 1 秒自动交由 Gemini AI 算分！'
+        : '📱 微信模式：点击输入框并按手机键盘 🎙️ 麦克风键直接说话（停顿 1 秒自动解析）；配 Gemini Key 可更精准。');
+    } else if (isGeminiVoiceEnabled()) {
       setVoiceStatus('✨ 已启用 Gemini AI 听音模式！点「点击录音记牌（AI）」直接说四家增减张数，说完再点一下即可自动算分。');
     } else {
       setVoiceStatus('提示：点右上角「🔑 配置 AI Key」填入免费 Gemini Key，即可直接 AI 听音算分，告别浏览器错别字！');
@@ -1859,6 +1888,18 @@
 
   function toggleVoiceListening() {
     if (state.voice.processing) return;
+
+    // WeChat in-app WebView blocks getUserMedia/SpeechRecognition — guide directly to keyboard dictation!
+    if (isWeChatBrowser()) {
+      const inp = $('voiceScoreInput');
+      if (inp) {
+        inp.value = '';
+        inp.focus();
+      }
+      setVoiceStatus('🎙️ 请按手机输入法键盘上的「麦克风语音键」说话，说完停顿 1 秒自动算分！（如需网页直录，请点微信右上角 ··· 在默认浏览器打开）', 'listening');
+      showToast('请点击手机键盘上的 🎙️ 麦克风键直接说话');
+      return;
+    }
 
     // Prefer Gemini AI direct audio recording when key is configured
     if (isGeminiVoiceEnabled()) {
@@ -2795,14 +2836,67 @@
     $('voiceScoreMicBtn').addEventListener('click', toggleVoiceListening);
     $('voiceCancelRecBtn').addEventListener('click', cancelVoiceListening);
 
+    const copyBrowserUrlBtn = $('copyPageUrlForBrowserBtn');
+    if (copyBrowserUrlBtn) {
+      copyBrowserUrlBtn.addEventListener('click', async () => {
+        const url = window.location.href;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(url);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          showToast('链接已复制，请粘贴到 Safari / Chrome 打开！');
+        } catch (_) {
+          showToast('请点微信右上角 ··· 选择「在默认浏览器中打开」');
+        }
+      });
+    }
+
+    let voiceInputDebounce = null;
+    let voiceLastAutoParsed = '';
+
     $('voiceScoreParseBtn').addEventListener('click', () => {
-      handleVoiceText($('voiceScoreInput').value, { fromSpeech: false });
+      if (voiceInputDebounce) clearTimeout(voiceInputDebounce);
+      const val = $('voiceScoreInput').value.trim();
+      voiceLastAutoParsed = val;
+      handleVoiceText(val, { fromSpeech: false, preferAI: isGeminiVoiceEnabled() });
     });
 
     $('voiceScoreInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        handleVoiceText($('voiceScoreInput').value, { fromSpeech: false });
+        if (voiceInputDebounce) clearTimeout(voiceInputDebounce);
+        const val = $('voiceScoreInput').value.trim();
+        voiceLastAutoParsed = val;
+        handleVoiceText(val, { fromSpeech: false, preferAI: isGeminiVoiceEnabled() });
+      }
+    });
+
+    // Auto-parse after phone keyboard voice dictation pauses for 1s (super handy inside WeChat!)
+    $('voiceScoreInput').addEventListener('input', () => {
+      if (state.voice.listening || state.voice.processing) return;
+      if (voiceInputDebounce) clearTimeout(voiceInputDebounce);
+      const val = $('voiceScoreInput').value.trim();
+      if (!val || val === voiceLastAutoParsed) return;
+      if (isWeChatBrowser() && val.length >= 4 && /([0-9零〇一幺二两俩三四五六七八九十百]|撤销|撤回)/.test(val)) {
+        voiceInputDebounce = setTimeout(() => {
+          const latest = $('voiceScoreInput').value.trim();
+          if (!latest || latest === voiceLastAutoParsed || state.voice.processing) return;
+          voiceLastAutoParsed = latest;
+          handleVoiceText(latest, {
+            fromSpeech: true,
+            allowMerge: Boolean(state.voice.pending),
+            preferAI: isGeminiVoiceEnabled()
+          });
+        }, 1050);
       }
     });
 
